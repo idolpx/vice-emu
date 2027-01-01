@@ -1,0 +1,77 @@
+# Tests of Meatloaf in VICE
+
+They run `x64sc` without a display or sound and drive it through its binary
+monitor. Python 3 (standard library only) and Linux.
+
+    sudo apt install build-essential autoconf automake pkg-config flex byacc \
+        dos2unix xa65 texinfo rsync git cc65
+    vice/src/meatloaf/tests/build-vice.sh /tmp/build-vice
+    python3 -m unittest discover -s vice/src/meatloaf/tests
+
+Another build folder: set `VICE_BUILD` to it for the tests. After an edit run
+`build-vice.sh` again; it compiles only what changed (seconds). It builds from a
+copy of the source in the build folder, so the repository stays clean. The
+build leaves out `x128` and the other machines. Delete the build folder after a
+change to `configure` options.
+
+| File | What it is |
+|---|---|
+| `build-vice.sh` | builds `x64sc`, `x64` and `c1541` |
+| `vice.py` | `Vice`: one emulator, to run, look into and change. `c1541()` |
+| `test_off.py` | VICE starts, and the serial bus with Meatloaf off |
+| `load.s` | the C64 program for the bus recordings |
+| `baseline/` | recordings of the bus of unchanged VICE |
+
+## Writing a test
+
+    with Vice(["-8", "disk.d64"]) as v:
+        v.run_until_screen("READY.", 5_000_000)
+        v.type('LOAD"*",8\n')
+
+The emulated machine stands still between calls and moves only by emulated
+cycles, so a test gives the same result on every run and on a busy PC. For
+that, `vice.py` also turns off VICE's random start of RAM, its random delays and
+the wobble of the drives. Options given to `Vice` win over these. When VICE
+fails, the error shows the end of its log.
+
+## The bus recordings
+
+`test_bus_is_unchanged` proves that VICE behaves as before while Meatloaf is
+off. Each case loads the same 20-block file with the Kernal, then pulls ATN, CLK
+and DATA in every combination, and VICE's monitor traces every access to
+`$DD00`:
+
+| Case | Devices | Accesses |
+|---|---|---|
+| `1541` | a 1541 on 8 | 1,321,078 |
+| `1571-1581` | a 1571 on 8 and a 1581 on 9 | 2,432,880 |
+| `iec-device-10` | VICE's IEC device on 10, a folder | 680,508 |
+| `virtual` | a virtual device on 8; the Kernal is patched, so few accesses | 80 |
+
+One access is one line:
+
+    2177963 eea9 LDA $DD00 A:CF X:00 Y:04 N.-..I..
+
+Cycle, address of the instruction, the instruction, then the registers and flags
+after it. `A` is the value read or written. After `CMP $DD00` a `Z` in the flags
+says that the value read was `A`.
+
+A whole recording is over 60 MB. A file in `baseline/` has the first 1000
+accesses in full, then one line for every 1000 more, with the cycle of the first
+and a checksum of all of them, and last their number. So every access counts.
+
+When the test fails it names the first difference and the file with every access
+of that run. To find the exact access, trace unchanged VICE too:
+
+    git worktree add --detach /tmp/vice-before 6dab92f
+    cp -r vice/src/meatloaf /tmp/vice-before/vice/src/
+    /tmp/vice-before/vice/src/meatloaf/tests/build-vice.sh /tmp/build-before
+    VICE_BUILD=/tmp/build-before python3 vice/src/meatloaf/tests/test_off.py \
+        --trace 1541 > /tmp/before.log
+    cmp /tmp/before.log /tmp/bus-1541.log
+
+The recordings were made from VICE 3.11, trunk r46552 (`6dab92f`). Record them
+again only from a VICE without Meatloaf's changes, after a merge from VICE or a
+change to `load.s`:
+
+    VICE_BUILD=/tmp/build-before python3 vice/src/meatloaf/tests/test_off.py --record
