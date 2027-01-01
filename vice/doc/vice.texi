@@ -8385,6 +8385,7 @@ Enable/disable kernal traps for virtual devices
 Meatloaf is a device for the serial bus with drives, a printer and network
 access of its own. VICE can run it as a library (x64 and x64sc only). If the
 library is missing or cannot be used, Meatloaf stays off and the log says why.
+The setting is then off too, so saving the settings keeps Meatloaf off.
 
 Apart from @code{Meatloaf} itself, a setting changed while Meatloaf is on takes
 effect when Meatloaf is switched on again.

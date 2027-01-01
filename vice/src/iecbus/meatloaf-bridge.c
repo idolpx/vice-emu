@@ -119,14 +119,26 @@ static const ml_host_t host = { NULL, host_read_lines, host_set_pulls, host_log 
 
 /* ------------------------------------------------------------------------- */
 
+/* To be freed, or NULL after an error message: a relative path needs the
+   working folder, and that may be gone. */
+static char *full_path(const char *name)
+{
+    char *path = NULL;
+
+    if (archdep_expand_path(&path, name) < 0 || path == NULL) {
+        log_error(LOG_DEFAULT, "Meatloaf: cannot find the full path of %s", name);
+        return NULL;
+    }
+    return path;
+}
+
 /* Full path of the library, to be freed, or NULL after an error message. */
 static char *find_library(void)
 {
     char *data_dir, *beside_program, *in_data_dir, *path = NULL;
 
     if (*library_name != '\0') {
-        archdep_expand_path(&path, library_name);
-        return path;
+        return full_path(library_name);
     }
 
     data_dir = archdep_get_vice_datadir();
@@ -148,13 +160,14 @@ static char *find_library(void)
     return path;
 }
 
-/* Folder from a resource, to be freed. Empty = the one in VICE's user data. */
+/* Folder from a resource, to be freed, or NULL after an error message.
+   Empty = the one in VICE's user data. */
 static char *find_folder(const char *resource, const char *name)
 {
     char *path = NULL;
 
     if (*resource != '\0') {
-        archdep_expand_path(&path, resource);
+        path = full_path(resource);
     } else {
 #ifdef UNIX_COMPILE
         char *data_home = archdep_xdg_data_home();
@@ -205,12 +218,16 @@ static int start_library(void)
     char error[256] = "";
     char *flash_path, *sd_path, *console_path = NULL;
     ml_config_t config;
-    int result;
+    int result = -1;
 
     flash_path = find_folder(flash_dir, "flash");
     sd_path = find_folder(sd_dir, "sd");
     if (*console_log != '\0') {
-        archdep_expand_path(&console_path, console_log);
+        console_path = full_path(console_log);
+    }
+    if (flash_path == NULL || sd_path == NULL
+        || (*console_log != '\0' && console_path == NULL)) {
+        goto done;
     }
 
     config.start_clk = maincpu_clk;
@@ -227,6 +244,7 @@ static int start_library(void)
         log_error(LOG_DEFAULT, "Meatloaf: cannot start: %s", error);
     }
 
+done:
     lib_free(flash_path);
     lib_free(sd_path);
     lib_free(console_path);
@@ -387,11 +405,14 @@ static int set_path(const char *val, void *param)
     return 0;
 }
 
+/* "Meatloaf" must be registered after all the others. VICE writes a settings
+   file in the order of registration and sets the resources in the order of the
+   file, so the library would start before the settings that came after it. */
 static const resource_int_t resources_int[] = {
-    { "Meatloaf", 0, RES_EVENT_NO, NULL,
-      &meatloaf_resource, set_meatloaf, NULL },
     { "MeatloafTCPPort", -1, RES_EVENT_NO, NULL,
       &tcp_port, set_tcp_port, NULL },
+    { "Meatloaf", 0, RES_EVENT_NO, NULL,
+      &meatloaf_resource, set_meatloaf, NULL },
     RESOURCE_INT_LIST_END
 };
 
@@ -413,6 +434,7 @@ static const resource_string_t resources_string[] = {
 
 int meatloaf_resources_init(void)
 {
+    /* The integers last: see resources_int. */
     if (resources_register_string(resources_string) < 0) {
         return -1;
     }

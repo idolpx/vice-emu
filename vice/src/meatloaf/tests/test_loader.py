@@ -66,6 +66,47 @@ class Loader(WithFake):
             self.assertIn("Meatloaf: cannot load " + MISSING, v.log)
             self.assert_off(v)
 
+    def test_settings_file_loaded_while_running(self):
+        """VICE saves and loads settings in the order of their registration:
+        the library must start after all of its own are there."""
+        path = os.path.join(self.folder, "saved")
+        script = """ressave "%s"
+resset "Meatloaf" "0"
+resset "MeatloafTCPPort" "-1"
+resset "MeatloafDevices" "4"
+resload "%s"
+""" % (path, path)
+        with Vice(["-meatloaflib", self.fake, "-meatloaf",
+                   "-meatloaftcp", "2323", "-meatloafdevices", "9"],
+                  monitor_script=script) as v:
+            self.assertEqual(["start", "stop", "start"], switches(v.log))
+            last_start = v.log.split("fake: stop")[1]
+            self.assertEqual("2323", settings(last_start)["tcp_port"])
+            self.assertEqual("0x200", settings(last_start)["devices_on"])
+            self.assertNotIn("takes effect", v.log)
+
+    def test_relative_path_without_a_working_folder(self):
+        folder = tempfile.mkdtemp()
+        before = os.getcwd()
+        os.chdir(folder)
+        try:
+            v = Vice()
+            v.__enter__()
+        finally:
+            os.chdir(before)
+            os.rmdir(folder)
+        self.addCleanup(v.__exit__)
+        for name, library in (("MeatloafLibrary", "some.so"),
+                              ("MeatloafSDDir", self.fake)):
+            v.set_resource("MeatloafLibrary", library)
+            v.set_resource(name, "some.so")
+            with self.subTest(name=name), self.assertRaises(ViceError):
+                v.set_resource("Meatloaf", 1)
+        self.assertEqual(2, v.log.count(
+            "Meatloaf: cannot find the full path of some.so"))
+        self.assertEqual([], switches(v.log))
+        self.assert_off(v)
+
     def test_wrong_version(self):
         fake = self.other_fake("FAKE_VERSION=2")
         with Vice(["-meatloaflib", fake, "-meatloaf"]) as v:
