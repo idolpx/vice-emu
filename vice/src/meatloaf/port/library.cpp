@@ -20,12 +20,15 @@
 #include "ml_vice_api.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
+#include <string>
 
 #include "IECBusHandler.h"
 #include "devices.h"
+#include "shell.h"
 #include "tasks.h"
+#include "tcp_console.h"
+#include "version.h"
 
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
@@ -42,16 +45,25 @@ struct {
     uint64_t on, taken;
 } library;
 
-// Only for tests/test_devices.py: bytes on SRQ, one second after the first
-// ATN. "iec send" takes its place.
-bool atnSeen;
+// As on a board: its shells have priority 4 or 5, the stack is that of the task
+// that runs the commands.
+constexpr uint32_t CONSOLE_STACK = 16384;
+constexpr UBaseType_t CONSOLE_PRIORITY = 5;
 
-void sendSrqTest(void *)
+void consoleTask(void *)
 {
-    while (!atnSeen) vTaskDelay(1);
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    for (const char *c = getenv("ML_TEST_SRQ"); *c; c++) IEC.sendSRQByte((uint8_t)*c);
-    vTaskDelete(nullptr);
+    std::string numbers;
+    for (int i = 0; i < 64; i++) {
+        if (library.on & ~library.taken & (uint64_t)1 << i) numbers += (numbers.empty() ? " " : ", ") + std::to_string(i);
+    }
+    serialPrintf("MEATLOAF CBM " FW_VERSION " in VICE\r\n");
+    serialPrintf("Devices:%s\r\n", numbers.empty() ? " none" : numbers.c_str());
+    tcpConsoleRun();
+}
+
+void logLine(const std::string &text)
+{
+    if (!text.empty()) library.host.log(library.host.ctx, text.c_str());
 }
 
 // Returns why it cannot, or null.
@@ -61,8 +73,10 @@ const char *start(uint64_t clk)
     try {
         if (!mlTasksStart(&library.host, clk, library.hz)) return "its tasks cannot be started";
         mlDevicesStart(library.on, library.taken);
-        atnSeen = false;
-        if (getenv("ML_TEST_SRQ")) xTaskCreate(sendSrqTest, "srq_test", 4096, nullptr, 5, nullptr);
+        if (xTaskCreate(consoleTask, "console", CONSOLE_STACK, nullptr, CONSOLE_PRIORITY, nullptr) != pdPASS) {
+            mlTasksStop();
+            return "its tasks cannot be started";
+        }
         return nullptr;
     } catch (const std::exception &) {
         mlTasksStop();
@@ -86,7 +100,11 @@ EXPORT int ml_start(const ml_host_t *host, const ml_config_t *config, char *erro
     const char *why = start(config->start_clk);
     if (why && error_size) snprintf(error, error_size, "%s", why);
     library.started = !why;
-    return why ? 1 : 0;
+    if (why) return 1;
+    logLine(shellStart(config->console_log));
+    // Last: who can connect can send a command.
+    if (config->tcp_port >= 0) logLine(tcpConsoleOpen(config->tcp_port, config->remote_access != 0));
+    return 0;
 }
 
 EXPORT uint64_t ml_run_until(uint64_t clk)
@@ -97,7 +115,6 @@ EXPORT uint64_t ml_run_until(uint64_t clk)
 
 EXPORT void ml_lines_changed(uint64_t clk, uint8_t lines)
 {
-    if (lines & ML_LINE_ATN) atnSeen = true;
     mlLinesChanged(mlCycleToNs(clk), lines);
 }
 
@@ -111,14 +128,14 @@ EXPORT void ml_restart(uint64_t clk)
 {
     if (!library.started) return;
     if (const char *why = start(clk)) {
-        char text[100];
-        snprintf(text, sizeof text, "Meatloaf did not start again: %s", why);
-        library.host.log(library.host.ctx, text);
+        logLine(std::string("Meatloaf did not start again: ") + why);
     }
 }
 
 EXPORT void ml_stop(void)
 {
     mlTasksStop();
+    tcpConsoleClose();
+    shellStop();
     library.started = false;
 }

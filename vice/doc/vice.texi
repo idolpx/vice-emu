@@ -8390,6 +8390,35 @@ The setting is then off too, so saving the settings keeps Meatloaf off.
 Apart from @code{Meatloaf} itself, a setting changed while Meatloaf is on takes
 effect when Meatloaf is switched on again.
 
+Meatloaf has a console on a TCP port, for any telnet or terminal program. It is
+off at first. @code{-meatloaftcp 2323} opens it on port 2323, and
+@code{telnet 127.0.0.1 2323} then connects to it. VICE's log says which port is
+open. One program can be connected at a time; the next one waits. These are the
+commands:
+
+@table @code
+@item help
+Lists the commands.
+@item iec scan [from [to]]
+Looks for devices on the serial bus.
+@item iec state [reset]
+Shows the state of the bus and its counters, or sets the counters to 0.
+@item iec send <text or 0xXX bytes>
+Sends bytes to the computer on the SRQ line.
+@item baud
+Answers that this console has no baud rate.
+@item exit
+Closes the connection.
+@end table
+
+The console runs on VICE's clock. While VICE is paused or stopped in its
+monitor, a command waits until it goes on. A command typed while Meatloaf and
+the computer transfer a file is answered after the transfer.
+
+Only this computer can reach the console, unless @code{MeatloafRemoteAccess} is
+on. There is no password: with remote access, everyone in your network can use
+it. Your computer's firewall may ask or block.
+
 @c @menu
 @c * Meatloaf resources::
 @c * Meatloaf options::
@@ -8427,10 +8456,16 @@ String specifying the folder for Meatloaf's SD card. If it is empty, this is
 Integer specifying the TCP port of Meatloaf's console
 (-1: off, 0: any free port, 1-65535)
 
+@vindex MeatloafRemoteAccess
+@item MeatloafRemoteAccess
+Boolean, whether other computers can reach Meatloaf's console. It has no
+password.
+
 @vindex MeatloafConsoleLog
 @item MeatloafConsoleLog
-String specifying a file for everything Meatloaf's console prints. Empty for
-none.
+String specifying a file for Meatloaf's boot messages and debug log, which a
+Meatloaf board prints on its serial port. Empty for none. The file is written
+anew when Meatloaf is switched on.
 
 @vindex MeatloafLineLog
 @item MeatloafLineLog
@@ -8475,9 +8510,16 @@ Specify the folder for Meatloaf's SD card
 Set the TCP port of Meatloaf's console (-1: off, 0: any free port)
 (@code{MeatloafTCPPort}).
 
+@findex -meatloafremote, +meatloafremote
+@item -meatloafremote
+@itemx +meatloafremote
+Let other computers reach Meatloaf's console, or only this one. It has no
+password
+(@code{MeatloafRemoteAccess=1}, @code{MeatloafRemoteAccess=0}).
+
 @findex -meatloafconsolelog
 @item -meatloafconsolelog <Name>
-Write what Meatloaf's console prints to this file
+Write Meatloaf's boot messages and debug log to this file
 (@code{MeatloafConsoleLog}).
 
 @findex -meatloaflinelog

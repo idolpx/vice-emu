@@ -194,6 +194,7 @@ class Settings(WithFake):
             self.assertTrue(given["sd_dir"].startswith(v._folder))
             self.assertEqual("(none)", given["console_log"])
             self.assertEqual("-1", given["tcp_port"])
+            self.assertEqual("0", given["remote_access"])
             self.assertEqual("0x40010310", given["devices_on"])
             self.assertEqual("0x100", given["devices_taken"])
             self.assertEqual("985248", given["clock_hz"])
@@ -201,7 +202,8 @@ class Settings(WithFake):
     def test_given(self):
         with Vice(["-meatloaflib", self.fake, "-meatloaf", "-ntsc",
                    "-meatloafflash", "/a/flash", "-meatloafsd", "sd",
-                   "-meatloaftcp", "2323", "-meatloafconsolelog", "/a/log",
+                   "-meatloaftcp", "2323", "-meatloafremote",
+                   "-meatloafconsolelog", "/a/log",
                    "-meatloaflinelog", "/a/lines",
                    "-meatloafdevices", "8"]) as v:
             given = settings(v.log)
@@ -209,6 +211,7 @@ class Settings(WithFake):
             self.assertEqual(os.path.join(os.getcwd(), "sd"), given["sd_dir"])
             self.assertEqual("/a/log", given["console_log"])
             self.assertEqual("2323", given["tcp_port"])
+            self.assertEqual("1", given["remote_access"])
             self.assertEqual("0x100", given["devices_on"])
             self.assertEqual("1022730", given["clock_hz"])
             self.assertEqual("/a/lines", v.get_resource("MeatloafLineLog"))
@@ -245,6 +248,15 @@ class Settings(WithFake):
                     v.set_resource("MeatloafTCPPort", port)
             self.assertEqual(65535, v.get_resource("MeatloafTCPPort"))
 
+    def test_remote_access(self):
+        with Vice(["-meatloafremote", "+meatloafremote"]) as v:
+            self.assertEqual(0, v.get_resource("MeatloafRemoteAccess"))
+            v.set_resource("MeatloafRemoteAccess", 1)
+            for value in (-1, 2):
+                with self.subTest(value=value), self.assertRaises(ViceError):
+                    v.set_resource("MeatloafRemoteAccess", value)
+            self.assertEqual(1, v.get_resource("MeatloafRemoteAccess"))
+
     def test_change_while_on(self):
         """Takes effect when Meatloaf is next switched on."""
         with Vice(["-meatloaflib", self.fake, "-meatloaf"]) as v:
@@ -253,6 +265,8 @@ class Settings(WithFake):
             self.assertNotIn(notice, v.log)
             v.set_resource("MeatloafTCPPort", 2323)
             self.assertIn("MeatloafTCPPort " + notice, v.log)
+            v.set_resource("MeatloafRemoteAccess", 1)
+            self.assertIn("MeatloafRemoteAccess " + notice, v.log)
             v.set_resource("MeatloafLibrary", MISSING)
             self.assertIn("MeatloafLibrary " + notice, v.log)
             self.assertEqual(["start"], switches(v.log))
@@ -261,6 +275,7 @@ class Settings(WithFake):
             v.set_resource("Meatloaf", 0)
             v.set_resource("Meatloaf", 1)
             self.assertEqual("2323", settings(v.log)["tcp_port"])
+            self.assertEqual("1", settings(v.log)["remote_access"])
 
 
 class Host(ctypes.Structure):
@@ -276,6 +291,7 @@ class Config(ctypes.Structure):
     _fields_ = [("start_clk", ctypes.c_uint64), ("clock_hz", ctypes.c_double),
                 ("flash_dir", ctypes.c_char_p), ("sd_dir", ctypes.c_char_p),
                 ("console_log", ctypes.c_char_p), ("tcp_port", ctypes.c_int),
+                ("remote_access", ctypes.c_int),
                 ("devices_on", ctypes.c_uint64),
                 ("devices_taken", ctypes.c_uint64)]
 
@@ -300,7 +316,8 @@ class FakeScript(WithFake):
             error = ctypes.create_string_buffer(200)
             result = self.library.ml_start(
                 ctypes.byref(self.host),
-                ctypes.byref(Config(1000, 985248, b"f", b"s", None, -1, 0, 0)),
+                ctypes.byref(Config(1000, 985248, b"f", b"s", None, -1, 0,
+                                    0, 0)),
                 error, ctypes.c_size_t(len(error)))
         self.calls.clear()
         return result, error.value.decode()

@@ -118,6 +118,82 @@ def _free_port():
         return s.getsockname()[1]
 
 
+class Console:
+    """One connection to Meatloaf's TCP console. The emulated machine runs
+    while this waits for text, unless it runs freely anyway."""
+
+    PROMPT = "meatloaf[/]# "
+
+    def __init__(self, vice, address="127.0.0.1", small_window=False):
+        self._vice = vice
+        self._received = b""
+        self.socket = socket.socket()
+        if small_window:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        self.socket.settimeout(5)
+        try:
+            self.socket.connect((address, vice.console_port()))
+        except OSError:
+            self.socket.close()
+            raise
+        self.socket.setblocking(False)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.close()
+
+    def close(self):
+        self.socket.close()
+
+    def send(self, data):
+        self.socket.sendall(data.encode() if isinstance(data, str) else data)
+
+    def read(self):
+        """Takes what has come. False if Meatloaf has closed the connection."""
+        try:
+            while True:
+                data = self.socket.recv(1 << 16)
+                if not data:
+                    return False
+                self._received += data
+        except BlockingIOError:
+            return True
+        except ConnectionError:
+            return False
+
+    def until(self, text=PROMPT, timeout=30):
+        """The text up to this one, which is taken too."""
+        end = time.monotonic() + timeout
+        wanted = text.encode()
+        while wanted not in self._received:
+            if not self.read() and wanted not in self._received:
+                raise self._vice._error("the console closed the connection "
+                                        "after %r" % self._received)
+            if time.monotonic() > end:
+                raise self._vice._error("no %r from the console, only %r"
+                                        % (text, self._received))
+            self._vice.let_run()
+        before, self._received = self._received.split(wanted, 1)
+        return before.decode()
+
+    def until_closed(self, timeout=30):
+        """The text up to the end of the connection."""
+        end = time.monotonic() + timeout
+        while self.read():
+            if time.monotonic() > end:
+                raise self._vice._error("the console did not close the "
+                                        "connection")
+            self._vice.let_run()
+        return self._received.decode()
+
+    def command(self, line, timeout=30):
+        """The answer to a command, without the prompt after it."""
+        self.send(line + "\r\n")
+        return self.until(timeout=timeout)
+
+
 class Vice:
     """One running emulator. Several can run at once.
 
@@ -283,6 +359,21 @@ class Vice:
         tail = "\n".join(lines[-40:])
         return ViceError("%s\n--- end of the VICE log ---\n%s" % (text, tail))
 
+    # Meatloaf's console
+
+    def console_port(self):
+        """The port of Meatloaf's TCP console, from the log."""
+        found = re.findall(r"TCP console on [\d.]+:(\d+)", self.log)
+        if not found:
+            raise self._error("Meatloaf has no TCP console")
+        return int(found[-1])
+
+    def console(self, line, timeout=30):
+        """The answer of Meatloaf's console to one command."""
+        with Console(self) as console:
+            console.until(timeout=timeout)
+            return console.command(line, timeout)
+
     # Binary monitor
 
     def _send(self, command, body=b""):
@@ -391,6 +482,13 @@ class Vice:
                 return False
             done += self.run(min(slice_cycles, max_cycles - done))
         return True
+
+    def let_run(self):
+        """A little more, for something outside that waits for the machine."""
+        if self.stopped:
+            self.run(20_000)
+        else:
+            time.sleep(0.005)
 
     def run_until_screen(self, text, max_cycles):
         """Runs until the text is on the screen. Returns the screen."""

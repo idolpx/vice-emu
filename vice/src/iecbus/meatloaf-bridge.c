@@ -107,6 +107,7 @@ static char *line_log = NULL;
 static char *devices = NULL;
 static uint64_t devices_mask = 0;
 static int tcp_port = -1;
+static int remote_access = 0;
 
 /* ------------------------------------------------------------------------- */
 
@@ -558,6 +559,7 @@ static int start_library(void)
     config.sd_dir = sd_path;
     config.console_log = console_path;
     config.tcp_port = tcp_port;
+    config.remote_access = remote_access;
     config.devices_on = devices_mask;
     config.devices_taken = iecbus_numbers_in_use();
 
@@ -781,6 +783,18 @@ static int set_tcp_port(int val, void *param)
     return 0;
 }
 
+static int set_remote_access(int val, void *param)
+{
+    if (val < 0 || val > 1) {
+        return -1;
+    }
+    if (val != remote_access) {
+        remote_access = val;
+        changed("MeatloafRemoteAccess");
+    }
+    return 0;
+}
+
 static int parse_device(const char **text, int *device)
 {
     const char *p = *text;
@@ -869,6 +883,8 @@ static int set_path(const char *val, void *param)
 static const resource_int_t resources_int[] = {
     { "MeatloafTCPPort", -1, RES_EVENT_NO, NULL,
       &tcp_port, set_tcp_port, NULL },
+    { "MeatloafRemoteAccess", 0, RES_EVENT_NO, NULL,
+      &remote_access, set_remote_access, NULL },
     { "Meatloaf", 0, RES_EVENT_NO, NULL,
       &meatloaf_resource, set_meatloaf, NULL },
     RESOURCE_INT_LIST_END
@@ -919,9 +935,15 @@ static const cmdline_option_t cmdline_options[] =
     { "-meatloaftcp", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "MeatloafTCPPort", NULL,
       "<Port>", "Set the TCP port of Meatloaf's console (-1: off, 0: any free port)" },
+    { "-meatloafremote", SET_RESOURCE, CMDLINE_ATTRIB_NONE,
+      NULL, NULL, "MeatloafRemoteAccess", (resource_value_t)1,
+      NULL, "Let other computers reach Meatloaf's console" },
+    { "+meatloafremote", SET_RESOURCE, CMDLINE_ATTRIB_NONE,
+      NULL, NULL, "MeatloafRemoteAccess", (resource_value_t)0,
+      NULL, "Let only this computer reach Meatloaf's console" },
     { "-meatloafconsolelog", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "MeatloafConsoleLog", NULL,
-      "<Name>", "Write what Meatloaf's console prints to this file" },
+      "<Name>", "Write Meatloaf's boot messages and debug log to this file" },
     { "-meatloaflinelog", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "MeatloafLineLog", NULL,
       "<Name>", "Write every change of the serial bus lines to this file" },

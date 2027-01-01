@@ -36,11 +36,14 @@ if(NOT MSVC)
     target_compile_options(meatloaf_port PRIVATE -Wall -Wextra)
 endif()
 
-# Files that use std::mutex need this: see port/include/ml_std_mutex.h.
+# ML_STD_MUTEX is for files that use std::mutex, ML_DEBUG for those that include
+# the firmware's debug.h: see these two in port/include.
 if(MSVC)
     set(ML_STD_MUTEX "/FI${CMAKE_CURRENT_SOURCE_DIR}/port/include/ml_std_mutex.h")
+    set(ML_DEBUG "/FI${CMAKE_CURRENT_SOURCE_DIR}/port/include/ml_debug.h")
 else()
     set(ML_STD_MUTEX "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/port/include/ml_std_mutex.h")
+    set(ML_DEBUG -include ${CMAKE_CURRENT_SOURCE_DIR}/port/include/ml_debug.h)
 endif()
 
 # ---- the library ----
@@ -52,14 +55,28 @@ if(EXISTS ${FIRMWARE}/lib/bus/iec/IECBusHandler.cpp)
          ${FIRMWARE}/lib/bus/iec/*.cpp ${FIRMWARE}/lib/bus/iec/protocol/*.cpp)
     list(REMOVE_ITEM BUS_SOURCES ${FIRMWARE}/lib/bus/iec/iec.cpp)
 
-    add_library(meatloaf_firmware STATIC ${BUS_SOURCES})
+    # The console commands "iec ...", and PETSCII for "iec send".
+    set(COMMAND_SOURCES
+        ${FIRMWARE}/lib/console/Commands/IECBusCommands.cpp
+        ${FIRMWARE}/lib/console/dos_encode.cpp
+        ${FIRMWARE}/lib/utils/string_utils.cpp
+        ${FIRMWARE}/lib/utils/U8Char.cpp
+        ${FIRMWARE}/lib/utils/punycode.cpp)
+    # TEST_NATIVE: without the functions that need mbedTLS.
+    set_source_files_properties(${FIRMWARE}/lib/utils/string_utils.cpp PROPERTIES
+        COMPILE_DEFINITIONS TEST_NATIVE COMPILE_OPTIONS "${ML_DEBUG}")
+
+    add_library(meatloaf_firmware STATIC ${BUS_SOURCES} ${COMMAND_SOURCES})
     target_compile_definitions(meatloaf_firmware PUBLIC MEATLOAF_VICE ESP_PLATFORM EXTRA_FASTLOADERS)
     target_compile_options(meatloaf_firmware PUBLIC "${ML_STD_MUTEX}")
-    target_include_directories(meatloaf_firmware SYSTEM PUBLIC ${FIRMWARE}/lib/bus ${FIRMWARE}/lib/bus/iec)
+    target_include_directories(meatloaf_firmware SYSTEM PUBLIC
+        ${FIRMWARE}/lib ${FIRMWARE}/lib/bus ${FIRMWARE}/lib/bus/iec)
+    target_include_directories(meatloaf_firmware SYSTEM PRIVATE ${FIRMWARE}/lib/utils)
     target_link_libraries(meatloaf_firmware PUBLIC meatloaf_port)
     target_compile_options(meatloaf_firmware PRIVATE $<IF:$<BOOL:${MSVC}>,/w,-w>)
 
-    add_library(meatloaf SHARED port/library.cpp port/devices.cpp)
+    add_library(meatloaf SHARED port/library.cpp port/devices.cpp port/shell.cpp port/tcp_console.cpp)
+    target_include_directories(meatloaf SYSTEM PRIVATE ${FIRMWARE}/include)
     target_link_libraries(meatloaf PRIVATE meatloaf_firmware)
     if(NOT MSVC)
         target_compile_options(meatloaf PRIVATE -Wall -Wextra)
@@ -108,6 +125,6 @@ if(BUILD_TESTING)
     native_test(test_clock_tasks shared_code meatloaf_port)
     if(TARGET meatloaf_firmware)
         native_test(test_bus_task meatloaf_firmware)
-        target_sources(test_bus_task PRIVATE port/devices.cpp)
+        target_sources(test_bus_task PRIVATE port/devices.cpp port/shell.cpp)
     endif()
 endif()

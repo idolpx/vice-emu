@@ -185,6 +185,7 @@ int ml_start(const ml_host_t *new_host, const ml_config_t *config, char *error, 
     say("fake: sd_dir = %s", config->sd_dir);
     say("fake: console_log = %s", config->console_log ? config->console_log : "(none)");
     say("fake: tcp_port = %d", config->tcp_port);
+    say("fake: remote_access = %d", config->remote_access);
     say("fake: devices_on = 0x%" PRIX64, config->devices_on);
     say("fake: devices_taken = 0x%" PRIX64, config->devices_taken);
     return 0;

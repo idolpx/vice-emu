@@ -39,6 +39,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "ml_debug.h"
 #include "tasks.h"
 
 #define LOW          0
@@ -75,13 +76,9 @@
 // On a board other tasks run meanwhile, on the other core.
 #define delay(ms)               mlSleepNs((uint64_t)(ms) * 1000000)
 
-// As in a release build for a board.
-#define Debug_printf(...)       ((void)0)
-#define Debug_printv(...)       ((void)0)
-
-// For what a console command prints.
+// What a console command prints.
 struct mlSerial {
-    template <typename... Args> void printf(const char *format, Args... args) { ::printf(format, args...); }
+    template <typename... Args> void printf(const char *format, Args... args) { serialPrintf(format, args...); }
 };
 #define Serial mlSerial()
 

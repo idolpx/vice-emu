@@ -66,6 +66,7 @@ typedef struct ml_config_s {
     const char *sd_dir;
     const char *console_log;    /* NULL = none */
     int      tcp_port;          /* -1 = off, 0 = any free port */
+    int      remote_access;     /* 1 = other computers can reach it, too */
     uint64_t devices_on;        /* bit n = device n */
     uint64_t devices_taken;     /* bit n = VICE uses number n */
 } ml_config_t;

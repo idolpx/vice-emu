@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_off import CONTENTS, make_media  # noqa: E402
@@ -186,12 +185,13 @@ class Lines(Library):
         """Bytes as pulses on SRQ, read by the firmware's own C64 program."""
         receiver = os.path.join(HERE, "..", "firmware", "apps", "srq",
                                 "srqrecv.s")
-        with mock.patch.dict(os.environ, ML_TEST_SRQ="HELLO 123"), \
-                self.vice(*NO_DRIVE) as v:
+        with self.vice(*NO_DRIVE, "-meatloaftcp", "0") as v:
             v.run_until_screen("READY.", READY)
-            v.load_prg(build(self.folder, receiver), run=False)
-            # It goes out 1 second after the first ATN, which is this one.
-            self.command(v, 'OPEN15,9,15,"X":RUN', "HELLO 123", 5_000_000)
+            v.load_prg(build(self.folder, receiver))
+            v.run(1_000_000)
+            self.assertEqual("queued 9 byte(s)\r\n",
+                             v.console("iec send hello 123"))
+            v.run_until_screen("HELLO 123", 1_000_000)
 
     def test_datasette(self):
         """SRQ and the tape come in at the same input of the C64."""
