@@ -102,11 +102,6 @@ class Commands(Consoles):
                 self.assertNotIn(STATE, c.until_closed())
             self.assertIn(STATE, v.console("iec state"))
 
-    def test_scan_after_power_on(self):
-        with self.start() as v:
-            self.assertIn("the bus is not idle (CLK is held low)",
-                          v.console("iec scan"))
-
     def test_split_and_long_lines(self):
         with self.start() as v, Console(v) as c:
             c.until()

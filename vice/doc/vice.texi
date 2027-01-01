@@ -8401,7 +8401,11 @@ minute. These are the commands:
 @item help
 Lists the commands.
 @item iec scan [from [to]]
-Looks for devices on the serial bus.
+Looks for devices on the serial bus and finds VICE's own drives and IEC devices.
+It waits for the end of a transfer, for up to 10 seconds. After power-on the
+computer holds the CLK line low until it uses the bus for the first time, for
+instance with @code{LOAD"$",8}; a scan before that only answers that the bus is
+not idle.
 @item iec state [reset]
 Shows the state of the bus and its counters, or sets the counters to 0.
 @item iec send <text or 0xXX bytes>

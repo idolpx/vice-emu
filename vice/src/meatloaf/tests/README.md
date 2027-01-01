@@ -11,8 +11,8 @@ monitor. Python 3 (standard library only) and Linux.
     python3 -m unittest discover -s vice/src/meatloaf/tests
 
 Another build folder: set `VICE_BUILD` (VICE) or `MEATLOAF_BUILD` (the library)
-to it for the tests. `test_devices.py` and `test_console.py` run `x64sc`; with
-`MEATLOAF_EXE=x64` they run `x64`. After an edit run
+to it for the tests. `test_devices.py`, `test_console.py` and `test_scan.py` run
+`x64sc`; with `MEATLOAF_EXE=x64` they run `x64`. After an edit run
 `build-vice.sh` again; it compiles only what changed (seconds). It builds from a
 copy of the source in the build folder, so the repository stays clean. The
 build leaves out `x128` and the other machines; name them after the folder to
@@ -29,6 +29,7 @@ folder after a change to `configure` options.
 | `test_bus.py` | Meatloaf on the serial bus: its lines and those of the drives and the C64, SRQ, resets, snapshots, switching off in the middle, also of a drive's run, and VICE's own drives beside it |
 | `test_devices.py` | the real library: a C64 finds, loads from and resets its devices, beside a 1541 |
 | `test_console.py` | the real library's console on a TCP port, and its log file |
+| `test_scan.py` | `iec scan` finds VICE's own devices, also around a `LOAD` of the C64, and who answers when VICE takes a number or gives it back |
 | `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
 | `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |

@@ -152,6 +152,8 @@ void mlDevicesStart(uint64_t on, uint64_t taken)
 
 void mlDevicesSetTaken(uint64_t taken)
 {
+    // The bus code asks whether a device is active only when it is addressed
+    // under ATN. So a transfer that is going on ends as it began.
     active = ~taken;
     for (auto &device : devices) {
         // While a loader has the bus for itself, no other may come back.

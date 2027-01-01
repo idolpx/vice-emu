@@ -232,6 +232,33 @@ class Computer(Bus):
                 v.run(20_000)
                 self.assertEqual("ATN CLK", reads(v.log)[0])
 
+    def test_replaced_drive_lets_go(self):
+        """The same when a device without a processor gets the number, which
+        pulls nothing before the next ATN."""
+        script = ["%d pull ATN" % IDLE, "%d pull -" % (IDLE + 950),
+                  "%d read" % (IDLE + 951), "%d read" % (IDLE + 958)]
+        with self.vice(script, "-drive8type", "1541") as v:
+            v.run(IDLE + 955 - v.cycles())
+            v.set_resource("BusDevice8", 1)
+            v.run(20_000)
+            self.assertEqual(["CLK DATA", "CLK"], reads(v.log))
+
+    def test_computer_reads_back_what_it_wrote(self):
+        """$DD00 gives the computer its own outputs besides CLK and DATA. ATN is
+        in the same bits of VICE's bus and stays there when no drive is on."""
+        # LDA #$07, STA $DD00, LDA $DD00, STA $C000, RTS
+        program = bytes.fromhex("a9078d00ddad00dd8d00c060")
+        for types in ((0,), (1541, 0), (1581, 0), (1541, 1581)):
+            with self.subTest(types=types), self.vice(
+                    [], "-drive8type", str(types[0])) as v:
+                v.run_until_screen("READY.", IDLE)
+                for drive_type in types[1:]:
+                    v.set_resource("Drive8Type", drive_type)
+                v.set_mem(0xC100, program)
+                v.type("SYS49408\n")
+                v.run(1_000_000)
+                self.assertEqual("c7", v.mem(0xC000, 1).hex())
+
     def test_srq_edges_keep_their_cycle(self):
         script = []
         for start in range(4_000_000, 4_001_800, 200):
@@ -294,6 +321,41 @@ class Computer(Bus):
             with self.subTest(args=args), self.vice([], *args) as v:
                 self.assertEqual(["0x%X" % mask], re.findall(
                     r"fake: devices_taken = (\S+)", v.log))
+
+    def test_numbers_change(self):
+        """The library is told at once, whatever setting did it."""
+        def told(v):
+            return [int(t, 16) for t in re.findall(
+                r"fake: devices_taken = (\S+)", v.log)]
+
+        with self.vice([], "+drive8truedrive", "-drive8type", "0") as v:
+            v.run_until_screen("READY.", IDLE)
+            self.assertEqual([0], told(v))
+            for name, value, mask in (
+                    ("Drive9Type", 1581, 0x200), ("Drive9Type", 1541, None),
+                    ("Printer4", 1, 0x210), ("Drive9Type", 0, 0x10),
+                    ("BusDevice11", 1, 0x810), ("Printer4", 0, 0x800),
+                    ("TrapDevice10", 1, 0xC00), ("BusDevice11", 0, 0x400),
+                    ("TrapDevice10", 0, 0)):
+                with self.subTest(name=name, value=value):
+                    before = told(v)
+                    v.set_resource(name, value)
+                    v.run(1100)
+                    self.assertEqual([mask] if mask is not None else [],
+                                     told(v)[len(before):])
+
+    def test_iec_device_is_run_while_nobody_looks(self):
+        """It sees all that Meatloaf did since the last look at the lines."""
+        script = ["%d pull ATN" % IDLE, "%d pull ATN CLK" % (IDLE + 10),
+                  "%d read" % (IDLE + 11),
+                  "%d pull ATN" % (IDLE + 1000), "%d read" % (IDLE + 1100)]
+        with self.vice(script, "+drive8truedrive", "-drive8type", "0",
+                       "-busdevice11") as v:
+            v.run_until_screen("READY.", IDLE)
+            v.type("POKE56576,7\n")        # the computer lets CLK go
+            v.run(IDLE + 2000 - v.cycles())
+            # Ready for the first bit: it saw CLK low, and high again.
+            self.assertEqual(["ATN CLK DATA", "ATN"], reads(v.log))
 
 
 class Interrupted(Bus):

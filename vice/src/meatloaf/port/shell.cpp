@@ -39,7 +39,7 @@ struct NoStore final : IecScanStore {
     void recordPhysical(uint8_t, const char *, const char *) override {}
     void recordVirtualDisabled(uint8_t) override {}
     const char *virtualTypeLabel(uint8_t) override { return "Meatloaf"; }
-    void save() override {}
+    bool save() override { return false; }
 };
 
 FILE *openUtf8(const char *path)

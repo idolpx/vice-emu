@@ -451,7 +451,9 @@ static uint8_t iecbus_cpu_read_meatloaf(CLOCK clock)
 
     DEBUG_IEC_CPU_READ(iecbus.cpu_port);
 
-    return iecbus.cpu_port;
+    /* Only the two inputs. cpu_port has ATN, too, in the bit of the computer's
+       own CLK output, and only a drive on the bus masks it. */
+    return iecbus.cpu_port & (BUS_DATA | BUS_CLK);
 }
 
 static void iecbus_cpu_write_meatloaf(uint8_t data, CLOCK clock)
@@ -595,6 +597,15 @@ void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable
         unsigned int index;
 
         index = truedrive[dev] | drivetype[dev] | iecdevice[dev] | virtualdevices[dev];
+        if (meatloaf_on
+            && (iecbus_device_index[index] == IECBUS_DEVICE_NONE
+                || iecbus_device_index[index] != iecbus_device[dev])) {
+            /* Meatloaf looks at the lines at any time, not only after a write
+               of the computer. What is gone does not pull any more, also when
+               another kind of device has its number now. */
+            iecbus.drv_bus[dev] = 0xff;
+            iecbus.drv_data[dev] = 0xff;
+        }
         iecbus_device[dev] = iecbus_device_index[index];
 #if 0
         DBG(("iecbus_status_set dev: %u uses (idx:%d): %s", dev, index,
@@ -605,14 +616,6 @@ void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable
 
     calculate_callback_index();
     if (meatloaf_on) {
-        /* Meatloaf looks at the lines at any time, not only after a write of
-           the computer. What is gone does not pull any more. */
-        for (dev = 0; dev < IECBUS_NUM; dev++) {
-            if (iecbus_device[dev] == IECBUS_DEVICE_NONE) {
-                iecbus.drv_bus[dev] = 0xff;
-                iecbus.drv_data[dev] = 0xff;
-            }
-        }
         meatloaf_update();
     }
 }
