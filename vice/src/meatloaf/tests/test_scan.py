@@ -80,10 +80,15 @@ class Scan(Scans):
             self.assertNotIn(CONFLICT, text)
 
     def test_scan_every_drive_type(self):
-        for kind, media in (("1540", "d64"), ("1541", "d64"),
-                            ("1542", "d64"), ("1570", "d64"),
-                            ("1571", "d64"),
-                            ("1581", "d81")):
+        # What the drive says of itself, and the type Meatloaf takes it for. It
+        # does not know a 1540. A 1542 has the ROM of a 1541.
+        for kind, media, status, name in (
+                ("1540", "d64", "CBM DOS V2.6 V170", "unknown"),
+                ("1541", "d64", "CBM DOS V2.6 1541", "1541"),
+                ("1542", "d64", "CBM DOS V2.6 1541", "1541"),
+                ("1570", "d64", "CBM DOS V3.0 1570", "1571"),
+                ("1571", "d64", "CBM DOS V3.0 1571", "1571"),
+                ("1581", "d81", "COPYRIGHT CBM DOS V10 1581", "1581")):
             with self.subTest(kind=kind), self.start(
                     "-drive8type", kind, "-8", self.media[media]) as v:
                 v.run_until_screen("READY.", READY)
@@ -92,14 +97,18 @@ class Scan(Scans):
                 text = v.console("iec scan 8 8")
                 found = parse_scan(text)
                 self.assertEqual([8], list(found), text)
-                self.assertEqual("drive", found[8].kind, text)
+                self.assertEqual(
+                    Found("drive", "73,%s,00,00" % status, name), found[8],
+                    text)
                 self.assertNotIn("failure", text)
 
     def test_scan_after_power_on(self):
         with self.start_1541() as v:
             v.run_until_screen("READY.", READY)
-            self.assertIn("the bus is not idle (CLK is held low)",
-                          v.console("iec scan"))
+            text = v.console("iec scan")
+            self.assertIn("The scan was not run: "
+                          "the bus is not idle (CLK is held low)", text)
+            self.assertNotIn(NOTHING, text)
 
     def test_scan_nothing(self):
         with self.start(*NO_DRIVE) as v:
