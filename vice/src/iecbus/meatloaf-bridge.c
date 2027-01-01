@@ -333,6 +333,9 @@ void meatloaf_run_to(CLOCK clk)
     if (serial_iec_device_any()) {
         /* Not later than the computer, which runs them next. */
         run_devices(run_end);
+    } else {
+        /* One that is switched on starts from here, not from long ago. */
+        devices_at = run_end;
     }
     run_from = run_end;
     log_lines(run_end);
