@@ -11,15 +11,18 @@ monitor. Python 3 (standard library only) and Linux.
 Another build folder: set `VICE_BUILD` to it for the tests. After an edit run
 `build-vice.sh` again; it compiles only what changed (seconds). It builds from a
 copy of the source in the build folder, so the repository stays clean. The
-build leaves out `x128` and the other machines. Delete the build folder after a
-change to `configure` options.
+build leaves out `x128` and the other machines; name them after the folder to
+build them too: `build-vice.sh /tmp/build-vice x128 vsid`. Delete the build
+folder after a change to `configure` options.
 
 | File | What it is |
 |---|---|
 | `build-vice.sh` | builds `x64sc`, `x64` and `c1541` |
-| `vice.py` | `Vice`: one emulator, to run, look into and change. `c1541()` |
+| `vice.py` | `Vice`: one emulator, to run, look into and change. `c1541()`, `build_fake()` |
 | `test_off.py` | VICE starts, and the serial bus with Meatloaf off |
 | `test_vice.py` | `vice.py` itself: snapshots, resets, settings, traces, `x64` |
+| `test_loader.py` | switching Meatloaf on and off, and its settings |
+| `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
 | `baseline/` | recordings of the bus of unchanged VICE |
 

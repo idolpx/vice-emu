@@ -95,6 +95,17 @@ def c1541(*args):
     return text
 
 
+def build_fake(folder, *defines):
+    """Compiles fakelib.c, a library that stands in for Meatloaf. Returns its
+    path. Defines: "FAKE_VERSION=2", "FAKE_WITHOUT_RESTART"."""
+    path = os.path.join(folder, "libmeatloaf.so")
+    subprocess.run(
+        ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC"]
+        + ["-D" + d for d in defines]
+        + ["-o", path, os.path.join(HERE, "fakelib.c")], check=True)
+    return path
+
+
 def _die_with_parent():
     """Linux: a killed test run must not leave VICE running at full speed."""
     if sys.platform == "linux":
@@ -148,7 +159,7 @@ class Vice:
     def _command(self, port):
         options = [
             program_path(self.exe), "-default", "-directory", DATA,
-            "+logtofile", "-logtostdout",
+            "-logfile", self._path("vice.log"), "-logtofile", "+logtostdout",
             "-sounddev", "dummy", "+sound", "+drivesound", "-warp", "-pal",
             # Nothing may differ from one run to the next.
             "-seed", "1", "+autostart-delay-random",
@@ -248,7 +259,9 @@ class Vice:
         """VICE's log so far. Still there after the emulator has ended."""
         if not self._folder:
             return getattr(self, "_last_log", "")
-        return self._read("output")
+        # VICE writes each line of its log file at once, but what it prints
+        # (start-up errors) only when it ends.
+        return self._read("vice.log") + self._read("output")
 
     @property
     def monitor_log(self):
@@ -411,6 +424,13 @@ class Vice:
         self._ask(CHECKPOINT_DELETE, checkpoint)
         self.step(2)
 
+    def quit(self):
+        """Ends the emulator as its user would. The log stays."""
+        self._ask(QUIT)
+        self._process.wait(self.timeout)
+        if self._process.returncode:
+            raise self._error("VICE did not end well")
+
     def _checkpoint(self, first, last, operations, stop):
         body = self._ask(CHECKPOINT_SET, struct.pack(
             "<HHBBBB", first, last, stop, 1, operations, 0))
@@ -519,7 +539,7 @@ class Vice:
         if run:
             self.type("RUN\n" if start == basic else "SYS%d\n" % start)
 
-    def resource(self, name):
+    def get_resource(self, name):
         """The value of a VICE setting: an int or a string."""
         body = self._ask(RESOURCE_GET, _counted(name))
         value = body[2:2 + body[1]]

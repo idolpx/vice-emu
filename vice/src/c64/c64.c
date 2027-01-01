@@ -76,6 +76,7 @@
 #include "fmopl.h"
 #include "fsdevice.h"
 #include "gfxoutput.h"
+#include "iecbus/meatloaf-bridge.h"
 #include "imagecontents.h"
 #include "inception.h"
 #include "init.h"
@@ -907,6 +908,10 @@ int machine_resources_init(void)
         init_resource_fail("drive");
         return -1;
     }
+    if (meatloaf_resources_init() < 0) {
+        init_resource_fail("meatloaf");
+        return -1;
+    }
     return 0;
 }
 
@@ -1065,6 +1070,10 @@ int machine_cmdline_options_init(void)
     }
     if (cartridge_cmdline_options_init() < 0) {
         init_cmdline_options_fail("cartridge");
+        return -1;
+    }
+    if (meatloaf_cmdline_options_init() < 0) {
+        init_cmdline_options_fail("meatloaf");
         return -1;
     }
     return 0;
@@ -1250,6 +1259,8 @@ int machine_specific_init(void)
 
     machine_drive_stub();
 
+    meatloaf_init();
+
     DBG(("machine_specific_init (done)"));
 
     return 0;
@@ -1314,6 +1325,8 @@ void machine_specific_powerup(void)
 
 void machine_specific_shutdown(void)
 {
+    meatloaf_shutdown();
+
     tape_image_detach_internal(TAPEPORT_PORT_1 + 1);
 
     /* and cartridge */

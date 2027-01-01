@@ -4,6 +4,7 @@ AM_CPPFLAGS = \
 	-I$(top_builddir)/src \
 	-I$(top_srcdir)/src \
 	-I$(top_srcdir)/src/drive \
+	-I$(top_srcdir)/src/meatloaf \
 	-I$(top_srcdir)/src/printerdrv \
 	-I$(top_srcdir)/src/lib/p64 \
 	-I$(top_srcdir)/src/core \
@@ -19,5 +20,8 @@ AM_LDFLAGS = @VICE_LDFLAGS@
 noinst_LIBRARIES = libiecbus.a
 
 libiecbus_a_SOURCES = \
-	iecbus.c
+	iecbus.c \
+	meatloaf-bridge.c \
+	meatloaf-bridge.h \
+	../meatloaf/ml_vice_api.h
 

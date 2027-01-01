@@ -8293,7 +8293,7 @@ Specify name of printer driver for the userport printer
 @end table
 
 
-@node No kernal traps,  , Printer settings, Peripheral settings
+@node No kernal traps, Meatloaf settings, Printer settings, Peripheral settings
 @subsection Disabling kernal traps
 
 If you have compatibility problems, you can completely disable Kernal
@@ -8378,6 +8378,119 @@ Enable/disable kernal traps for virtual devices
  @code{TrapDevice11=1}, @code{TrapDevice11=0}).
 
 @end table
+
+@node Meatloaf settings,  , No kernal traps, Peripheral settings
+@subsection Settings for Meatloaf
+
+Meatloaf is a device for the serial bus with drives, a printer and network
+access of its own. VICE can run it as a library (x64 and x64sc only). If the
+library is missing or cannot be used, Meatloaf stays off and the log says why.
+
+Apart from @code{Meatloaf} itself, a setting changed while Meatloaf is on takes
+effect when Meatloaf is switched on again.
+
+@c @menu
+@c * Meatloaf resources::
+@c * Meatloaf options::
+@c @end menu
+
+@node Meatloaf resources, Meatloaf options, Meatloaf settings, Meatloaf settings
+@subsubsection Meatloaf resources
+
+@table @code
+
+@vindex Meatloaf
+@item Meatloaf
+Boolean, switches Meatloaf on or off.
+
+@vindex MeatloafLibrary
+@item MeatloafLibrary
+String specifying the file of the Meatloaf library. If it is empty,
+@file{libmeatloaf.so} (@file{libmeatloaf.dll} on Windows,
+@file{libmeatloaf.dylib} on macOS) is looked for next to the program, then in
+VICE's system file directory.
+
+@vindex MeatloafFlashDir
+@item MeatloafFlashDir
+String specifying the folder for Meatloaf's internal flash. If it is empty,
+this is @file{meatloaf/flash} in VICE's folder for the user's data
+(@file{~/.local/share/vice}; on Windows its configuration folder).
+
+@vindex MeatloafSDDir
+@item MeatloafSDDir
+String specifying the folder for Meatloaf's SD card. If it is empty, this is
+@file{meatloaf/sd} in the same place.
+
+@vindex MeatloafTCPPort
+@item MeatloafTCPPort
+Integer specifying the TCP port of Meatloaf's console
+(-1: off, 0: any free port, 1-65535)
+
+@vindex MeatloafConsoleLog
+@item MeatloafConsoleLog
+String specifying a file for everything Meatloaf's console prints. Empty for
+none.
+
+@vindex MeatloafLineLog
+@item MeatloafLineLog
+String specifying a file for every change of the serial bus lines. Empty for
+none.
+
+@vindex MeatloafDevices
+@item MeatloafDevices
+String specifying the device numbers that Meatloaf uses, from 4 to 30, as
+numbers and ranges such as @code{4,8-11,30}
+
+@end table
+
+@node Meatloaf options,  , Meatloaf resources, Meatloaf settings
+@subsubsection Meatloaf command-line options
+
+@table @code
+
+@findex -meatloaf, +meatloaf
+@item -meatloaf
+@itemx +meatloaf
+Switch Meatloaf on or off
+(@code{Meatloaf=1}, @code{Meatloaf=0}).
+
+@findex -meatloaflib
+@item -meatloaflib <Name>
+Specify the Meatloaf library
+(@code{MeatloafLibrary}).
+
+@findex -meatloafflash
+@item -meatloafflash <Path>
+Specify the folder for Meatloaf's internal flash
+(@code{MeatloafFlashDir}).
+
+@findex -meatloafsd
+@item -meatloafsd <Path>
+Specify the folder for Meatloaf's SD card
+(@code{MeatloafSDDir}).
+
+@findex -meatloaftcp
+@item -meatloaftcp <Port>
+Set the TCP port of Meatloaf's console (-1: off, 0: any free port)
+(@code{MeatloafTCPPort}).
+
+@findex -meatloafconsolelog
+@item -meatloafconsolelog <Name>
+Write what Meatloaf's console prints to this file
+(@code{MeatloafConsoleLog}).
+
+@findex -meatloaflinelog
+@item -meatloaflinelog <Name>
+Write every change of the serial bus lines to this file
+(@code{MeatloafLineLog}).
+
+@findex -meatloafdevices
+@item -meatloafdevices <Numbers>
+Set the device numbers Meatloaf uses, such as @code{4,8-11,30}
+(@code{MeatloafDevices}).
+
+@end table
+
 
 @c ----------------------------------------------------------------
 

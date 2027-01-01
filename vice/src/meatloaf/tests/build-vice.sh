@@ -18,9 +18,10 @@
 #
 # Builds x64sc, x64 and c1541 without a display or sound, for the tests.
 #
-#   build-vice.sh <build-dir>
+#   build-vice.sh <build-dir> [program...]
 #
-# Leaves <build-dir>/src/x64sc, x64 and c1541. Nothing is written to the
+# Leaves <build-dir>/src/x64sc, x64 and c1541, and the other programs of VICE
+# that are named, such as x128 or vsid. Nothing is written to the
 # repository: autogen.sh changes the tree it runs in, so the build uses a copy
 # in <build-dir>/vice-source. Run it again after an edit and only the files
 # that changed are copied and compiled.
@@ -30,8 +31,8 @@
 
 set -eu
 
-if [ $# -ne 1 ]; then
-    echo "usage: $0 <build-dir>" >&2
+if [ $# -lt 1 ]; then
+    echo "usage: $0 <build-dir> [program...]" >&2
     exit 2
 fi
 
@@ -39,6 +40,7 @@ vice=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir -p "$1"
 build=$(cd "$1" && pwd)
 copy=$build/vice-source
+shift
 jobs=$(nproc 2>/dev/null || echo 4)
 
 case "$build/" in
@@ -87,6 +89,6 @@ fi
 # First the libraries (with no programs in any folder), then our programs.
 # Only walking all the folders notices an edited library source.
 quiet "$build/make.log" make -C "$build/src" -j"$jobs" all bin_PROGRAMS=
-quiet "$build/link.log" make -C "$build/src" -j"$jobs" x64sc x64 c1541
+quiet "$build/link.log" make -C "$build/src" -j"$jobs" x64sc x64 c1541 "$@"
 
 echo "built: $build/src/x64sc $build/src/x64 $build/src/c1541"

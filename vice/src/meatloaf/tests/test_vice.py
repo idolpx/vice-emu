@@ -66,9 +66,9 @@ class Harness(unittest.TestCase):
     def test_resources(self):
         with Vice() as v:
             v.set_resource("Drive9Type", 1581)
-            self.assertEqual(v.resource("Drive9Type"), 1581)
+            self.assertEqual(v.get_resource("Drive9Type"), 1581)
             v.set_resource("FSDevice10Dir", "/tmp")
-            self.assertEqual(v.resource("FSDevice10Dir").rstrip("/"), "/tmp")
+            self.assertEqual(v.get_resource("FSDevice10Dir").rstrip("/"), "/tmp")
             with self.assertRaises(ViceError):
                 v.set_resource("NoSuchSetting", 1)
             self.assertIn("READY.", v.run_until_screen("READY.", READY))
