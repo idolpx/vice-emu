@@ -129,6 +129,8 @@ static void atnIs(bool low, uint64_t ns)
 
 // ---- lines ----
 
+// SRQ does not count as a change of the lines: no transfer waits for it, and a
+// lower task that pulls it must go on getting time until its pulses are out.
 constexpr uint64_t QUIET_NS = ML_TICK_NS;
 
 void mlLinesChanged(uint64_t ns, uint8_t lines)
@@ -144,7 +146,7 @@ void mlHostRead()
 {
     uint64_t cycle = mlNsToCycle(mlNow());
     uint8_t lines = ml.host.read_lines(ml.host.ctx, cycle);
-    if (lines != ml.seen) ml.changedAt = mlNow();
+    if ((lines ^ ml.seen) & ~ML_LINE_SRQ) ml.changedAt = mlNow();
     ml.seen = lines;
     ml.seenUntil = mlCycleToNs(cycle + 1);
 }
@@ -187,7 +189,7 @@ void mlSetPull(uint8_t line, bool low)
     uint8_t pulls = low ? ml.pulls | line : ml.pulls & ~line;
     if (pulls != ml.pulls) {
         ml.pulls = pulls;
-        ml.changedAt = mlNow();
+        if (line != ML_LINE_SRQ) ml.changedAt = mlNow();
         askHost(MlReason::HostPulls);
         // Nobody reports what Meatloaf itself does to ATN.
         if (line & ML_LINE_ATN) atnIs(linesNow() & ML_LINE_ATN, mlNow());

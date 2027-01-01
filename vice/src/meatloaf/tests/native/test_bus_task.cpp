@@ -347,6 +347,70 @@ TEST(stuck_talker_with_jiffydos)
     CHECK(bus->sent.size() > sent && bus->sent[sent].first - cycle < 20);
 }
 
+/* ---- SRQ from a lower task while the bus task waits ---- */
+
+enum class Waits { Idle, Listener, JiffyListener, AtnLow };
+
+/* Sends $55, then a single pulse, 100 ms after the last change of a line. */
+static void srq(Waits waits)
+{
+    Meatloaf m(PAL);
+    mlDevicesStart(1 << 9, 0);
+    Computer c;
+    if (waits == Waits::AtnLow) {
+        c.low(ATN);
+        c.wait(1500 * MS);      /* as in stuckAtn() */
+    } else if (waits != Waits::Idle) {
+        c.command(0x29, 0x6F, waits == Waits::JiffyListener);
+        c.high(ATN);
+    }
+    c.wait(100 * MS);
+
+    bool ok = false;
+    uint64_t took = 0, pulseFrom = 0;
+    task("console", 5, [&] {
+        uint64_t t = mlNowNs();
+        ok = IEC.sendSRQByte(0x55);
+        took = mlNowNs() - t;
+        vTaskDelay(5);
+        pulseFrom = mlNsToCycle(mlNowNs());
+        IEC.sendSRQ();
+    });
+    size_t before = bus->sent.size();
+    /* In short runs, as VICE does it while mlPrecise() is on. */
+    for (int us = 0; us < 300000; us++) c.wait(US);
+    CHECK(ok);
+    CHECK(took > 3 * MS && took < 4 * MS);
+    CHECK(!mlTasksOff());
+
+    /* Of each pulse: when it falls, and for how long. In cycles, about 1 us. */
+    std::vector<std::pair<uint64_t, uint64_t>> pulses;
+    bool low = false;
+    for (size_t i = before; i < bus->sent.size(); i++) {
+        bool now = bus->sent[i].second & ML_LINE_SRQ;
+        if (now && !low) pulses.push_back({ bus->sent[i].first, 0 });
+        if (!now && low) pulses.back().second = bus->sent[i].first - pulses.back().first;
+        low = now;
+    }
+    CHECK(!low);
+    CHECK(!pulses.empty() && pulses.back().first - pulseFrom <= 2);
+    CHECK(!pulses.empty() && pulses.back().second >= 1 && pulses.back().second <= 2);
+    EQUAL(10, pulses.size());
+    if (pulses.size() != 10) return;
+    for (int i = 0; i < 9; i++) {
+        CHECK(pulses[i].second >= 7 && pulses[i].second <= 9);
+        if (i == 0) continue;
+        uint64_t gap = pulses[i].first - pulses[i - 1].first;
+        uint64_t wanted = 0x55 >> (i - 1) & 1 ? 394 : 197;     /* 400 us, 200 us */
+        CHECK(gap >= wanted - 2 && gap <= wanted + 2);
+    }
+}
+
+TEST(srq_when_idle) { srq(Waits::Idle); }
+TEST(srq_with_a_listener) { srq(Waits::Listener); }
+TEST(srq_with_a_jiffydos_listener) { srq(Waits::JiffyListener); }
+TEST(srq_with_atn_low) { srq(Waits::AtnLow); }
+
 /* ---- delay ---- */
 
 TEST(delay_lets_others_run)

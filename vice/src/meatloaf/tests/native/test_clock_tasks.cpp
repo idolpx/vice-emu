@@ -146,6 +146,32 @@ TEST(quiet_lines_leave_time_to_others)
     EQUAL(1000, after - seen);
 }
 
+TEST(short_srq_pulse_is_seen_when_quiet)
+{
+    /* VICE itself never pulls SRQ. If it ever does, a task that waits for it
+       sees both ends in their cycles, and others still get time. */
+    Meatloaf m(PAL);
+    uint64_t fell = 0, rose = 0, others = 0;
+    task("waits", 2, [&] {
+        while (!(mlReadLines() & ML_LINE_SRQ)) ;
+        fell = mlNsToCycle(mlNowNs());
+        while (mlReadLines() & ML_LINE_SRQ) ;
+        rose = mlNsToCycle(mlNowNs());
+        for (;;) mlReadLines();
+    });
+    task("other", 1, [&] { for (;;) { mlSpendNs(300); others += 300; } });
+    uint64_t cycle = mlNsToCycle(30000000);
+    mlTasksRunUntilNs(mlCycleToNs(cycle) - 1);
+    bus->computer = ML_LINE_SRQ;
+    mlTasksRunUntilNs(mlCycleToNs(cycle + 1) - 1);
+    bus->computer = 0;
+    others = 0;
+    mlTasksRunUntilNs(mlCycleToNs(cycle + 1) + 1000000);
+    EQUAL(cycle, fell);
+    EQUAL(cycle + 1, rose);
+    CHECK(others > 500000);
+}
+
 TEST(a_new_run_reads_the_lines_again)
 {
     Meatloaf m(PAL);

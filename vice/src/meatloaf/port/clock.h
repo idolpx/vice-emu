@@ -44,10 +44,10 @@ uint32_t mlCycleCount();                           // costs ML_PIN_COST_NS, as m
 // Lines are ML_LINE_* bits, set = low. Reads and the cycle counter tell what
 // is true at the end of their cost; a pull is made at its beginning.
 //
-// When no line has changed for 10 ms, whoever reads them only waits for the
-// computer, perhaps for ever. A read then takes until the computer's next
-// cycle, and other tasks may run meanwhile, lower ones too. The first change
-// is still seen in its cycle, and from then on reads cost what they did.
+// When no line but SRQ has changed for 10 ms, whoever reads them only waits
+// for the computer, perhaps for ever. A read then takes until the computer's
+// next cycle, and other tasks may run meanwhile, lower ones too. The first
+// change is still seen in its cycle, and from then on reads cost what they did.
 uint8_t  mlReadLines();
 void     mlSetPull(uint8_t line, bool low);
 
