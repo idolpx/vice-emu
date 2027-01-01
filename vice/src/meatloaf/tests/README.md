@@ -19,6 +19,7 @@ change to `configure` options.
 | `build-vice.sh` | builds `x64sc`, `x64` and `c1541` |
 | `vice.py` | `Vice`: one emulator, to run, look into and change. `c1541()` |
 | `test_off.py` | VICE starts, and the serial bus with Meatloaf off |
+| `test_vice.py` | `vice.py` itself: snapshots, resets, settings, traces, `x64` |
 | `load.s` | the C64 program for the bus recordings |
 | `baseline/` | recordings of the bus of unchanged VICE |
 
@@ -45,6 +46,7 @@ and DATA in every combination, and VICE's monitor traces every access to
 |---|---|---|
 | `1541` | a 1541 on 8 | 1,321,078 |
 | `1571-1581` | a 1571 on 8 and a 1581 on 9 | 2,432,880 |
+| `1541-on-9` | only a 1541 on 9 | 1,320,168 |
 | `iec-device-10` | VICE's IEC device on 10, a folder | 680,508 |
 | `virtual` | a virtual device on 8; the Kernal is patched, so few accesses | 80 |
 
@@ -68,7 +70,7 @@ of that run. To find the exact access, trace unchanged VICE too:
     /tmp/vice-before/vice/src/meatloaf/tests/build-vice.sh /tmp/build-before
     VICE_BUILD=/tmp/build-before python3 vice/src/meatloaf/tests/test_off.py \
         --trace 1541 > /tmp/before.log
-    cmp /tmp/before.log /tmp/bus-1541.log
+    cmp /tmp/before.log /tmp/bus-1541-....log       # the file the test named
 
 The recordings were made from VICE 3.11, trunk r46552 (`6dab92f`). Record them
 again only from a VICE without Meatloaf's changes, after a merge from VICE or a

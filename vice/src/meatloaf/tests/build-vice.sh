@@ -61,10 +61,13 @@ quiet() {
 # time in the copy and is not compiled again. ls-files lists the tracked files
 # and new ones; those deleted on disk are left out, and removed from the copy.
 mkdir -p "$copy"
-(cd "$vice" && git ls-files --cached --others --exclude-standard) |
-    LC_ALL=C sort -u | while IFS= read -r f; do
-        if [ -e "$vice/$f" ]; then printf '%s\n' "$f"; fi
-    done > "$build/files.new"
+# The list goes to a file first: in a pipe a failure of git would be lost, and
+# an empty list would remove the whole copy.
+(cd "$vice" && git ls-files --cached --others --exclude-standard) \
+    > "$build/files.git"
+LC_ALL=C sort -u "$build/files.git" | while IFS= read -r f; do
+    if [ -e "$vice/$f" ]; then printf '%s\n' "$f"; fi
+done > "$build/files.new"
 if [ -f "$build/files" ]; then
     LC_ALL=C comm -23 "$build/files" "$build/files.new" |
         while IFS= read -r f; do rm -f "$copy/$f"; done

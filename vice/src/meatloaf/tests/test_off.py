@@ -28,6 +28,8 @@ CASES = [
     ("1541", ["-drive8type", "1541", "-8", "{d64}"], [8]),
     ("1571-1581", ["-drive8type", "1571", "-8", "{d64}",
                    "-drive9type", "1581", "-9", "{d81}"], [8, 9]),
+    ("1541-on-9", ["+drive8truedrive", "-drive9type", "1541",
+                   "-drive9truedrive", "-9", "{d64}"], [9]),
     ("iec-device-10", ["+drive8truedrive", "+drive10truedrive",
                        "-busdevice10", "-devicebackend10", "1",
                        "-fs10", "{folder}"], [10]),
@@ -151,8 +153,8 @@ def first_difference(name, accesses):
         return None
     at = next((i for i, (a, b) in enumerate(zip(wanted, got)) if a != b),
               min(len(wanted), len(got)))
-    path = os.path.join(tempfile.gettempdir(), "bus-%s.log" % name)
-    with open(path, "w", encoding="ascii") as f:
+    handle, path = tempfile.mkstemp(".log", "bus-%s-" % name)
+    with open(handle, "w", encoding="ascii") as f:
         f.write("\n".join(accesses) + "\n")
     return ("%s: the bus differs from unchanged VICE\n  baseline: %s\n"
             "  now:      %s\nEvery access of this run is in %s"
@@ -186,8 +188,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--record"]:
         record()
     elif sys.argv[1:2] == ["--trace"] and len(sys.argv) == 3:
-        for case, options, units in CASES:
-            if case == sys.argv[2]:
-                print("\n".join(record_case(options, units)))
+        cases = {name: rest for name, *rest in CASES}
+        if sys.argv[2] not in cases:
+            sys.exit("no case %r. There are: %s" % (sys.argv[2],
+                                                    ", ".join(cases)))
+        print("\n".join(record_case(*cases[sys.argv[2]])))
     else:
         unittest.main()
