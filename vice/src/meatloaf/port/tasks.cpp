@@ -71,7 +71,8 @@ struct MlTask {
     const void *waitsFor = nullptr;     // a queue or mlMutex, and which end of it
     bool waitsToSend = false;
     bool idle = false;                  // in mlIdleUntilLineChange()
-    uint64_t order = 0;                 // the lowest of equal priority is next
+    uint64_t readyAt = 0;               // of equal priority the first to wake is next,
+    uint64_t order = 0;                 // and of those that woke together the lowest
     uint64_t sliceEnd = 0;
 
     MlReason reason = MlReason::Turn;
@@ -199,10 +200,18 @@ static void taskEntry(mco_coro *)
 static uint64_t tickOf(uint64_t t) { return (t - ml.start) / ML_TICK_NS; }
 static uint64_t tickAfter(uint64_t t, uint64_t ticks) { return ml.start + (tickOf(t) + ticks) * ML_TICK_NS; }
 
+static bool isBefore(const MlTask &a, const MlTask &b)
+{
+    if (a.priority != b.priority) return a.priority > b.priority;
+    if (a.readyAt != b.readyAt) return a.readyAt < b.readyAt;
+    return a.order < b.order;
+}
+
 static void makeReady(MlTask &t)
 {
     t.ready = true;
     t.waitsFor = nullptr;
+    t.readyAt = mlNow();
     t.order = ++ml.core->orders;
     ml.horizon = 0;
 }
@@ -229,11 +238,12 @@ static MlTask *nextTask()
 {
     MlTask *best = nullptr;
     for (MlTask &t : ml.core->tasks) {
-        if (!t.ready && t.wakeAt <= mlNow()) makeReady(t);
-        if (t.ready && (!best || t.priority > best->priority
-                        || (t.priority == best->priority && t.order < best->order))) {
-            best = &t;
+        if (!t.ready && t.wakeAt <= mlNow()) {
+            t.ready = true;
+            t.waitsFor = nullptr;
+            t.readyAt = t.wakeAt;
         }
+        if (t.ready && (!best || isBefore(t, *best))) best = &t;
     }
     best->sliceEnd = tickAfter(mlNow(), 1);
     return best;
@@ -450,9 +460,9 @@ static MlTask *newTask(TaskFunction_t code, const char *name, size_t stack, void
     return t;
 }
 
-void mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz)
+bool mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz)
 {
-    if (ml.running) return;
+    if (ml.running) return false;
     mlTasksStop();
     ml.hz = (uint32_t)std::min(std::max(std::round(hz), 1.0), 1e9);
     ml.host = *host;
@@ -466,7 +476,12 @@ void mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz)
     ml.core = new MlCore;
     // It always has something to wait for, so that there is always a stack for
     // the ATN handler.
-    newTask([](void *) { for (;;) mlWaitUntilNs(ML_NEVER); }, "idle", 0, nullptr, -1);
+    if (!newTask([](void *) { for (;;) mlWaitUntilNs(ML_NEVER); }, "idle", 0, nullptr, -1)) {
+        ml.host.log(ml.host.ctx, "no memory for the tasks");
+        delete ml.core;
+        ml.core = nullptr;
+        return false;
+    }
     mlHostRead();
     ml.atnLow = ml.seen & ML_LINE_ATN;
     try {
@@ -474,6 +489,7 @@ void mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz)
     } catch (std::exception &) {
         ml.host.log(ml.host.ctx, "no thread for the watchdog");
     }
+    return true;
 }
 
 static std::terminate_handler vicesTerminate;
@@ -499,13 +515,13 @@ void mlTasksStop()
         if (vicesTerminate) vicesTerminate();
         abort();
     });
-    while (!core->tasks.empty()) {
-        MlTask *t = &core->tasks.front();
+    // The newest first: a task may use what is on the stack of the one that
+    // created it. Destructors may use any handle, so all are freed afterwards.
+    for (auto t = core->tasks.rbegin(); t != core->tasks.rend(); ++t) {
         stopCalls = stopThrows = 0;
-        while (mco_status(t->co) == MCO_SUSPENDED && t->reason != MlReason::Ended) resume(t);
-        ml.cur = t;
-        destroy(t);
+        while (mco_status(t->co) == MCO_SUSPENDED && t->reason != MlReason::Ended) resume(&*t);
     }
+    for (MlTask &t : core->tasks) mco_destroy(t.co);
     std::set_terminate(vicesTerminate);
 
     delete core;
@@ -515,6 +531,7 @@ void mlTasksStop()
     ml.running = ml.stopping = ml.precise = false;
     ml.atnPending = ml.atnLow = false;
     ml.atnHandler = nullptr;
+    ml.inHandler = false;
     ml.pulls = 0;
     ml.seenUntil = 0;
     ml.horizon = 0;
@@ -523,17 +540,33 @@ void mlTasksStop()
 
 // ---- mlMutex ----
 
-bool mlMutex::try_lock()
+static uint32_t currentId() { return ml.onTask ? ml.cur->id : 0; }
+
+bool mlMutex::take()
 {
     // Locked in an earlier start: whoever did is gone.
     if (ml.core && heldIn == ml.starts) return false;
     heldIn = ml.starts;
+    heldBy = currentId();
     return true;
+}
+
+// unlock() may have woken a more urgent task and could not let it run. It runs
+// now, or a task that locks again at once would keep the mutex from it.
+bool mlMutex::try_lock()
+{
+    if (!ml.stopping) letHigherRun();
+    return take();
 }
 
 void mlMutex::lock()
 {
-    while (!try_lock()) {
+    if (!ml.stopping) letHigherRun();
+    while (!take()) {
+        if (ml.core && !ml.onTask) {
+            ml.host.log(ml.host.ctx, "mutex locked outside a task while a task holds it");
+            return;
+        }
         if (ml.onTask && !ml.stopping) {
             ml.cur->waitsFor = this;
             ml.cur->waitsToSend = false;
@@ -545,6 +578,7 @@ void mlMutex::lock()
 // Switches to no other task: destructors call this, and may not throw.
 void mlMutex::unlock()
 {
+    if (ml.core && heldIn == ml.starts && heldBy != currentId()) return;    // lock() did without
     heldIn = 0;
     if (ml.core) wakeOne(this, false);
 }
@@ -584,6 +618,7 @@ void taskYIELD(void)
 {
     if (ml.stopping) mlStopPoint();
     if (!mlMaySwitch() || ml.stopping) return;
+    ml.cur->readyAt = mlNow();
     ml.cur->order = ++ml.core->orders;
     mlSuspend(MlReason::Turn);
 }
@@ -680,7 +715,7 @@ BaseType_t xQueueReceive(QueueHandle_t q, void *item, TickType_t ticks)
     if (item) memcpy(item, &q->items[q->first * q->itemSize], q->itemSize);
     q->first = (q->first + 1) % q->length;
     q->count--;
-    if (q->isMutex) q->owner = ml.onTask ? ml.cur->id : 0;
+    if (q->isMutex) q->owner = currentId();
     wakeOne(q, true);
     letHigherRun();
     return pdTRUE;
@@ -690,7 +725,7 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t ticks) { retur
 
 BaseType_t xSemaphoreGive(SemaphoreHandle_t q)
 {
-    if (q && q->isMutex && q->owner != (ml.onTask ? ml.cur->id : 0)) return pdFALSE;
+    if (q && q->isMutex && q->owner != currentId()) return pdFALSE;
     return xQueueSend(q, nullptr, 0);
 }
 
@@ -698,7 +733,7 @@ UBaseType_t uxQueueMessagesWaiting(QueueHandle_t q) { return q ? (UBaseType_t)q-
 
 void vQueueDelete(QueueHandle_t q)
 {
-    if (ml.core && q) ml.core->queues.remove_if([q](MlQueue &other) { return &other == q; });
+    if (ml.core && q && !ml.stopping) ml.core->queues.remove_if([q](MlQueue &other) { return &other == q; });
 }
 
 void vSemaphoreDelete(SemaphoreHandle_t semaphore) { vQueueDelete(semaphore); }

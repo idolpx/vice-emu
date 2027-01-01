@@ -42,7 +42,8 @@
 // Starts the clock at a cycle of the computer, with no tasks. The host is
 // copied. Its read_lines and set_pulls are called on the caller's own stack,
 // its log also from the watchdog's thread. Stops first if it was started.
-void mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz);
+// False: there was no memory, and nothing is started.
+bool mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz);
 
 // Runs the tasks up to and including this time, and returns when one next
 // wants to run (UINT64_MAX: never). To run cycle c whole, end at
@@ -74,6 +75,9 @@ void mlWaitSocket(int fd, bool write);
 // A std::mutex for tasks. They share one thread, so a real one would stop VICE
 // for good when a second task wants it. Here that task waits its turn.
 // ml_std_mutex.h puts it in the place of std::mutex.
+// - Its holder does not get the priority of a task that waits for it.
+// - Code outside a task (in ml_start(), say) cannot wait. If a task holds the
+//   mutex, lock() logs that and returns without it.
 class mlMutex {
 public:
     constexpr mlMutex() noexcept = default;
@@ -83,7 +87,9 @@ public:
     bool try_lock();
     void unlock();
 private:
+    bool take();
     uint32_t heldIn = 0;    // the start it was locked in, 0 when free
+    uint32_t heldBy = 0;    // the task, 0 for code outside one
 };
 
 #endif

@@ -45,8 +45,9 @@ extern "C" {
 
 /* Cycles (clk) are those of the computer and always count forwards. */
 
-/* What the library may call, from inside the functions below only. Valid until
-   ml_stop() returns. */
+/* What the library may call, from inside the functions below only, except that
+   log may also be called from a thread of the library's own, at any time. Valid
+   until ml_stop() returns. */
 typedef struct ml_host_s {
     void *ctx;
     /* Lines at cycle clk. VICE's drives are first run up to clk. */

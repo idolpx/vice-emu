@@ -374,6 +374,24 @@ TEST(equal_priorities_take_turns)
     CHECK(spent[1] > 450000000 && spent[1] < 550000000);
 }
 
+TEST(equal_priorities_run_as_they_woke)
+{
+    Meatloaf m;
+    std::string order;
+    SemaphoreHandle_t s = xSemaphoreCreateBinary();
+    task("a", 1, [&] { vTaskDelay(3); order += "a"; });
+    task("given", 1, [&] { xSemaphoreTake(s, portMAX_DELAY); order += "g"; });
+    task("b", 1, [&] { vTaskDelay(2); order += "b"; });
+    task("bus_iec", 17, [&] {
+        vTaskDelay(1);
+        mlWaitUntilNs(25000000);
+        xSemaphoreGive(s);
+        mlWaitUntilNs(45000000);
+    });
+    mlTasksRunUntilNs(100000000);
+    CHECK(order == "bga");
+}
+
 TEST(delay_counts_meatloaf_time)
 {
     Meatloaf m;
@@ -467,6 +485,45 @@ TEST(std_mutex_between_tasks)
         mlTasksRunUntilNs(50000000);
         CHECK(order == "lLhH");
     }
+}
+
+TEST(mutex_goes_to_the_higher_task)
+{
+    /* "iec send" locks and unlocks in a loop, without a pause between. */
+    for (bool tries : { false, true }) {
+        Meatloaf m;
+        static mlMutex mx;
+        uint64_t got = 0;
+        task("low", 1, [&] {
+            for (int i = 0; i < 100; i++) {
+                if (tries) while (!mx.try_lock()) vTaskDelay(1);
+                else mx.lock();
+                mlSpendNs(1000000);
+                mx.unlock();
+            }
+        });
+        task("high", 2, [&] { mlWaitUntilNs(1); vTaskDelay(1); mx.lock(); got = mlNowNs(); mx.unlock(); });
+        mlTasksRunUntilNs(500000000);
+        CHECK(got >= 10000000 && got <= 11000000);
+    }
+}
+
+TEST(mutex_locked_outside_a_task)
+{
+    Meatloaf m;
+    static mlMutex mx;
+    mx.lock();
+    mx.unlock();
+    CHECK(bus->log.empty());
+    bool second = false;
+    task("holds", 1, [&] { mx.lock(); vTaskDelay(1); CHECK(!mx.try_lock()); mx.unlock(); });
+    mlTasksRunUntilNs(1000);
+    mx.lock();                              /* cannot be had, and says so */
+    CHECK(bus->logged("mutex"));
+    mx.unlock();                            /* nor does this free the task's */
+    task("second", 1, [&] { second = mx.try_lock(); });
+    mlTasksRunUntilNs(2000);
+    CHECK(!second);
 }
 
 TEST(semaphores)
@@ -777,6 +834,48 @@ TEST(stop_when_code_resists)
     task("next", 1, [&] { sharedLocked([](void *l) { *(bool *)l = true; }, &locked); });
     mlTasksRunUntilNs(1000);
     CHECK(locked);
+}
+
+TEST(stop_child_that_uses_its_parents_stack)
+{
+    Meatloaf m;
+    static int seen;
+    seen = 0;
+    task("parent", 1, [] {
+        struct Job { int value = 42; ~Job() { value = 0; } } job;
+        struct Uses { Job *j; ~Uses() { seen = j->value; } };
+        xTaskCreate([](void *j) { Uses u{ (Job *)j }; vTaskDelay(1000); }, "child", 0, &job, 2, nullptr);
+        vTaskDelay(1000);
+    });
+    mlTasksRunUntilNs(1000);
+    mlTasksStop();
+    EQUAL(42, seen);
+}
+
+TEST(stop_while_destructors_use_handles)
+{
+    /* Each tells the other, and one deletes a queue the other still gives to. */
+    Meatloaf m;
+    TaskHandle_t t[2];
+    int told = 0;
+    SemaphoreHandle_t s = xSemaphoreCreateCounting(5, 0);
+    struct Tells { std::function<void()> f; ~Tells() { f(); } };
+    for (int n = 0; n < 2; n++) {
+        t[n] = task("tells", 1, [&, n] {
+            Tells x{ [&, n] {
+                CHECK(xTaskNotifyGive(t[1 - n]));
+                CHECK(pcTaskGetName(t[1 - n])[0] == 't');
+                CHECK(xSemaphoreGive(s));
+                vSemaphoreDelete(s);
+                vTaskDelete(t[1 - n]);
+                told++;
+            } };
+            vTaskDelay(1000);
+        });
+    }
+    mlTasksRunUntilNs(1000);
+    mlTasksStop();
+    EQUAL(2, told);
 }
 
 TEST(three_threads)
