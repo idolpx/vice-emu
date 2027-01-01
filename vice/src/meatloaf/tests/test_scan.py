@@ -226,6 +226,17 @@ command 1 "attach \\"%s\\" 9"
             self.assert_vice_load(v, 8)
             self.assert_load_works(v, 9)
 
+    def test_load_from_an_iec_device(self):
+        """It goes one step each time it is run. Run more often than the C64
+        looks at the lines, it lets a bit go by unseen."""
+        with self.start_1541(*self.iec_device(11), devices="9,30") as v:
+            v.run_until_screen("READY.", READY)
+            self.assert_vice_load(v, 11)
+            self.assert_load_works(v, 9)
+            self.assertEqual([8, 11], sorted(parse_scan(v.console("iec scan"))))
+            self.assert_vice_load(v, 11)
+            self.assert_vice_load(v, 8)
+
     def test_default_vice_uses_only_8(self):
         with self.start(devices="4-30") as v:
             v.run_until_screen("READY.", READY)

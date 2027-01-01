@@ -196,11 +196,16 @@ static uint64_t within_run(uint64_t clk)
 }
 
 /* VICE's IEC devices, the ones without a processor, look at the lines only
-   when they are run, and go one step each time. The Kernal uses the bus so
-   often that this is enough. Meatloaf holds a line for 1 ms without looking at
-   it, and a device that is not run meanwhile never sees that. So they are run
-   at least this often, in cycles. */
+   when they are run, and go one step each time. The computer runs them when it
+   uses the bus. While it talks to one nobody else may: the device would send a
+   bit and take it away again before the computer has looked. When Meatloaf talks
+   to one it holds a line for 1 ms without looking at it, and a device that is
+   not run meanwhile never sees that. So then they are run from here, at least
+   this often, in cycles. */
 #define IEC_DEVICES_EVERY 8
+
+/* Whether it was Meatloaf that pulled ATN last, and not the computer. */
+static int meatloaf_talks = 0;
 
 /* On Meatloaf's clock: how far VICE's devices were run from here. */
 static uint64_t devices_at = 0;
@@ -208,7 +213,9 @@ static uint64_t devices_at = 0;
 /* VICE's own devices up to this cycle of Meatloaf's clock */
 static void run_devices(uint64_t clk)
 {
-    if (serial_iec_device_any()) {
+    int iec_devices = meatloaf_talks && serial_iec_device_any();
+
+    if (iec_devices) {
         while (devices_at + IEC_DEVICES_EVERY < clk && !change_waits) {
             devices_at += IEC_DEVICES_EVERY;
             drive_run_to(devices_at - clock_offset);
@@ -220,7 +227,9 @@ static void run_devices(uint64_t clk)
     }
     devices_at = clk;
     drive_run_to(clk - clock_offset);
-    serial_iec_device_exec(clk - clock_offset);
+    if (iec_devices) {
+        serial_iec_device_exec(clk - clock_offset);
+    }
 }
 
 static uint8_t host_read_lines(void *ctx, uint64_t clk)
@@ -242,6 +251,10 @@ static void host_set_pulls(void *ctx, uint64_t clk, uint8_t pulls)
     uint8_t new_pulls;
 
     clk = within_run(clk);
+    if (pulls & ~meatloaf_holds & ML_LINE_ATN) {
+        /* First, so that VICE's devices see ATN high before it falls. */
+        meatloaf_talks = 1;
+    }
     run_devices(clk);
     if (change_waits) {
         /* It may have begun in run_devices(). */
@@ -330,11 +343,10 @@ void meatloaf_run_to(CLOCK clk)
     library_runs++;
     next = api.ml_run_until(run_end);
     library_runs--;
-    if (serial_iec_device_any()) {
+    if (meatloaf_talks && serial_iec_device_any()) {
         /* Not later than the computer, which runs them next. */
         run_devices(run_end);
     } else {
-        /* One that is switched on starts from here, not from long ago. */
         devices_at = run_end;
     }
     run_from = run_end;
@@ -375,6 +387,7 @@ static void tell_lines(void)
 static void computer_wrote(CLOCK clk, int atn)
 {
     if (atn) {
+        meatloaf_talks = 0;
         tell_lines();
     } else {
         log_lines(run_end);
@@ -629,6 +642,7 @@ static void connect_bus(void)
     clock_offset = 0;
     run_from = run_end = devices_at = maincpu_clk;
     reentry_logged = 0;
+    meatloaf_talks = 0;
     reset_is_meatloafs = 0;
     logged_lines = ~0u;
     iecbus_computer_wrote = computer_wrote;
