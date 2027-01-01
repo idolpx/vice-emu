@@ -39,7 +39,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "clock.h"
+#include "tasks.h"
 
 #define LOW          0
 #define HIGH         1
@@ -72,7 +72,8 @@
 
 #define micros()                ((uint32_t)esp_timer_get_time())
 #define delayMicroseconds(us)   mlSpendNs((uint64_t)(us) * 1000)
-#define delay(ms)               mlSpendNs((uint64_t)(ms) * 1000000)
+// On a board other tasks run meanwhile, on the other core.
+#define delay(ms)               mlSleepNs((uint64_t)(ms) * 1000000)
 
 // As in a release build for a board.
 #define Debug_printf(...)       ((void)0)

@@ -71,6 +71,7 @@ struct MlState {
     uint8_t pulls;
     uint8_t seen;                   // what the host read, good until seenUntil
     uint64_t seenUntil;
+    uint64_t changedAt;             // when a line or a pull was last seen to change
 };
 
 extern MlState ml;

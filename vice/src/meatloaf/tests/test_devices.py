@@ -162,6 +162,24 @@ class Devices(Library):
             self.assertIn("73 MEATLOAF 9 0  0", self.command(v, "RUN"))
             self.assert_load_works(v, 9)
 
+    def test_channel_that_is_not_open(self):
+        """Without a name OPEN sends nothing. The channel has no data then:
+        ST is 66, and not 0 as with the first byte of TEST."""
+        program = ('10 OPEN2,9,2:GET#2,A$:S=ST:CLOSE2:PRINT"NONE"S:END\n'
+                   '20 OPEN2,9,2,"TEST":GET#2,A$:PRINT"TEST"ST\n')
+        with self.vice(*NO_DRIVE) as v:
+            v.run_until_screen("READY.", READY)
+            v.type(program)
+            self.assertIn("NONE 66", self.command(v, "RUN"), "never opened")
+            self.assertIn("TEST 0", self.command(v, "RUN20"))
+            self.command(v, "CLOSE2")
+            self.assertIn("NONE 66", self.command(v, "RUN"), "closed")
+            self.assertIn("TEST 0", self.command(v, "RUN20"))
+            v.reset(False)
+            v.run_until_screen("READY.", READY)
+            v.type(program)
+            self.assertIn("NONE 66", self.command(v, "RUN"), "reset")
+
 
 class Lines(Library):
     def test_srq_bytes(self):
@@ -238,8 +256,12 @@ class Lines(Library):
             sum(bits[i + k][2] << k for k in range(8))
             for i in range(0, len(bits), 8)))
         for setup, valid, _ in bits:
-            self.assertAlmostEqual(80, setup, delta=2)
-            self.assertAlmostEqual(70, valid, delta=2)
+            self.assertAlmostEqual(
+                80, setup, delta=2, msg="us from CLK low or DATA to CLK high, "
+                "see IECBusHandler::transmitIECByte()")
+            self.assertAlmostEqual(
+                70, valid, delta=2, msg="us from CLK high to CLK low, "
+                "see IECBusHandler::transmitIECByte()")
 
 
 class Again(Library):

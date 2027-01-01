@@ -1,8 +1,6 @@
-/* Tests of port/clock.h and port/tasks.h. ctest runs each by its name; without
-   a name all are run. */
+/* Tests of port/clock.h and port/tasks.h. */
 
-#include "clock.h"
-#include "tasks.h"
+#include "testing.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -18,16 +16,8 @@
 #include <esp_timer.h>
 
 #include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <memory>
-#include <mutex>
 #include <stdexcept>
-#include <string>
 #include <thread>
-#include <utility>
-#include <vector>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -44,108 +34,6 @@ extern "C" void __lsan_disable(), __lsan_enable();
 #ifndef LEAKS
 #define LEAKS(may) ((void)0)
 #endif
-
-static int failures = 0;
-
-#define CHECK(c)                                                          \
-    do {                                                                  \
-        if (!(c)) {                                                       \
-            failures++;                                                   \
-            printf("%s:%d: not true: %s\n", __FILE__, __LINE__, #c);      \
-        }                                                                 \
-    } while (0)
-#define EQUAL(wanted, got)                                                \
-    do {                                                                  \
-        auto w_ = (unsigned long long)(wanted);                           \
-        auto g_ = (unsigned long long)(got);                              \
-        if (w_ != g_) {                                                   \
-            failures++;                                                   \
-            printf("%s:%d: %s is %llu, not %llu\n", __FILE__, __LINE__,   \
-                   #got, g_, w_);                                         \
-        }                                                                 \
-    } while (0)
-
-struct Test { const char *name; void (*run)(); };
-static std::vector<Test> &tests() { static std::vector<Test> t; return t; }
-struct Add { Add(const char *n, void (*f)()) { tests().push_back({n, f}); } };
-#define TEST(name) \
-    static void name(); static Add add_##name(#name, name); static void name()
-
-/* ---- a bus to talk to ---- */
-
-/* With this rate a cycle is a nanosecond, so the host sees exact times. */
-constexpr double NS = 1e9;
-constexpr double PAL = 985248, NTSC = 1022730;
-
-static struct Bus {
-    uint8_t computer = 0, pulls = 0;
-    int reads = 0;
-    std::vector<std::pair<uint64_t, uint8_t>> sent;
-    std::function<void()> onRead;
-    std::mutex lock;                /* the watchdog logs from its own thread */
-    std::vector<std::string> log;
-    bool logged(const char *part)
-    {
-        std::lock_guard<std::mutex> g(lock);
-        for (auto &l : log) if (l.find(part) != std::string::npos) return true;
-        return false;
-    }
-} *bus;
-
-static const ml_host_t host = {
-    nullptr,
-    [](void *, uint64_t) -> uint8_t {
-        bus->reads++;
-        if (bus->onRead) bus->onRead();
-        return bus->computer | bus->pulls;
-    },
-    [](void *, uint64_t clk, uint8_t pulls) {
-        bus->pulls = pulls;
-        bus->sent.push_back({clk, pulls});
-    },
-    [](void *, const char *text) {
-        std::lock_guard<std::mutex> g(bus->lock);
-        bus->log.push_back(text);
-    }
-};
-
-struct Meatloaf {
-    Bus b;
-    explicit Meatloaf(double hz = NS, uint64_t clk = 0) { bus = &b; mlTasksStart(&host, clk, hz); b.reads = 0; }
-    ~Meatloaf()
-    {
-        mlTasksStop();
-        for (auto &l : b.log) printf("  log: %s\n", l.c_str());
-    }
-};
-
-using Body = std::function<void()>;
-
-/* Kept here, not by the tasks: some never start or are left half-way. */
-static std::vector<std::unique_ptr<Body>> bodies;
-
-static void runBody(void *arg)
-{
-    (*(Body *)arg)();
-    vTaskDelete(nullptr);
-}
-
-static TaskHandle_t task(const char *name, int priority, Body b)
-{
-    TaskHandle_t t = nullptr;
-    bodies.emplace_back(new Body(std::move(b)));
-    BaseType_t ok = xTaskCreate(runBody, name, 4096, bodies.back().get(), (UBaseType_t)priority, &t);
-    CHECK(ok == pdPASS);
-    return t;
-}
-
-/* As the computer does it: at a moment to which Meatloaf has run. */
-static void lines(uint64_t ns, uint8_t l)
-{
-    mlTasksRunUntilNs(ns);
-    bus->computer = l;
-    mlLinesChanged(ns, l);
-}
 
 /* ---- time ---- */
 
@@ -232,6 +120,30 @@ TEST(pins_read_once_per_cycle)
     EQUAL(0, before);
     EQUAL(ML_LINE_DATA, after);         /* a pull is seen at once */
     EQUAL(2, bus->reads);
+}
+
+TEST(quiet_lines_leave_time_to_others)
+{
+    Meatloaf m(PAL);
+    uint64_t others = 0, seen = 0, after = 0;
+    task("waits", 2, [&] {
+        while (!(mlReadLines() & ML_LINE_CLK)) ;
+        seen = mlNowNs();
+        for (int i = 0; i < 10; i++) mlReadLines();
+        after = mlNowNs();
+    });
+    task("other", 1, [&] { for (;;) { mlSpendNs(300); others += 300; } });
+    mlTasksRunUntilNs(9900000);
+    EQUAL(0, others);
+    mlTasksRunUntilNs(30000000);
+    CHECK(others > 15000000);
+    /* Nobody reports CLK. It is seen in the cycle it changes in. */
+    uint64_t cycle = mlNsToCycle(30000000) + 1;
+    mlTasksRunUntilNs(mlCycleToNs(cycle) - 1);
+    bus->computer = ML_LINE_CLK;
+    mlTasksRunUntilNs(31000000);
+    EQUAL(cycle, mlNsToCycle(seen));
+    EQUAL(1000, after - seen);
 }
 
 TEST(a_new_run_reads_the_lines_again)
@@ -392,10 +304,10 @@ TEST(equal_priorities_take_turns)
     mlTasksRunUntilNs(1);
     CHECK(yields == "abcabcabc");
 
-    /* Two that only poll share the time, one tick each. */
+    /* Two that are always busy share the time, one tick each. */
     uint64_t spent[2] = { 0, 0 };
     for (int n = 0; n < 2; n++)
-        task("poll", 1, [&spent, n] { for (;;) { mlReadLines(); spent[n] += 100; } });
+        task("poll", 1, [&spent, n] { for (;;) { mlCycleCount(); spent[n] += 100; } });
     mlTasksRunUntilNs(1000000000);
     CHECK(spent[0] > 450000000 && spent[0] < 550000000);
     CHECK(spent[1] > 450000000 && spent[1] < 550000000);
@@ -1071,19 +983,4 @@ TEST(small_replacements)
     EQUAL(0xCBF43926, esp_rom_crc32_le(0, (const uint8_t *)"123456789", 9));
     EQUAL(0xCBF43926, esp_rom_crc32_le(esp_rom_crc32_le(0, (const uint8_t *)"1234", 4), (const uint8_t *)"56789", 5));
     CHECK(GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)3) && !GPIO_IS_VALID_OUTPUT_GPIO(GPIO_NUM_NC));
-}
-
-int main(int argc, char **argv)
-{
-    int run = 0;
-    for (auto &t : tests()) {
-        if (argc > 1 && strcmp(argv[1], t.name) != 0) continue;
-        int before = failures;
-        t.run();
-        bodies.clear();
-        printf("%s %s\n", failures == before ? "ok    " : "FAILED", t.name);
-        fflush(stdout);
-        run++;
-    }
-    return failures != 0 || run == 0;
 }

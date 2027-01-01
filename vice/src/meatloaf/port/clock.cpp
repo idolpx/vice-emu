@@ -129,10 +129,13 @@ static void atnIs(bool low, uint64_t ns)
 
 // ---- lines ----
 
+constexpr uint64_t QUIET_NS = ML_TICK_NS;
+
 void mlLinesChanged(uint64_t ns, uint8_t lines)
 {
     if (!ml.core) return;
     ml.seenUntil = 0;
+    ml.changedAt = std::max(ns, mlNow());
     atnIs(lines & ML_LINE_ATN, ns);
     mlWakeIdle(std::max(ns, mlNow()));
 }
@@ -140,7 +143,9 @@ void mlLinesChanged(uint64_t ns, uint8_t lines)
 void mlHostRead()
 {
     uint64_t cycle = mlNsToCycle(mlNow());
-    ml.seen = ml.host.read_lines(ml.host.ctx, cycle);
+    uint8_t lines = ml.host.read_lines(ml.host.ctx, cycle);
+    if (lines != ml.seen) ml.changedAt = mlNow();
+    ml.seen = lines;
     ml.seenUntil = mlCycleToNs(cycle + 1);
 }
 
@@ -168,7 +173,12 @@ static uint8_t linesNow()
 
 uint8_t mlReadLines()
 {
-    mlSpendNs(ML_PIN_COST_NS);
+    if (mlNow() >= mlAdd(ml.changedAt, QUIET_NS) && mlMaySwitch()) {
+        uint64_t next = mlCycleToNs(mlNsToCycle(mlNow()) + 1);
+        mlSleepNs(std::max(next - mlNow(), ML_PIN_COST_NS));
+    } else {
+        mlSpendNs(ML_PIN_COST_NS);
+    }
     return linesNow();
 }
 
@@ -177,6 +187,7 @@ void mlSetPull(uint8_t line, bool low)
     uint8_t pulls = low ? ml.pulls | line : ml.pulls & ~line;
     if (pulls != ml.pulls) {
         ml.pulls = pulls;
+        ml.changedAt = mlNow();
         askHost(MlReason::HostPulls);
         // Nobody reports what Meatloaf itself does to ATN.
         if (line & ML_LINE_ATN) atnIs(linesNow() & ML_LINE_ATN, mlNow());

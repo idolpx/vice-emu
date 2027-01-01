@@ -17,6 +17,7 @@
 
 #include "devices.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -40,7 +41,11 @@ uint64_t active;
 // A device with one file in it, TEST.
 class Device final : public IECFileDevice {
 public:
-    explicit Device(uint8_t number) : IECFileDevice(number), number(number) { setActive(wanted()); }
+    explicit Device(uint8_t number) : IECFileDevice(number), number(number)
+    {
+        closeAll();
+        setActive(wanted());
+    }
 
     bool wanted() const { return active >> number & 1; }
 
@@ -49,11 +54,11 @@ protected:
     {
         missing = strcmp(name, "TEST") != 0;
         position[channel & 15] = missing ? SIZE : 0;
-        clearStatus();
+        setStatus("", 0);       // clearStatus() copies from a null pointer
         return !missing;
     }
 
-    void close(uint8_t) override {}
+    void close(uint8_t channel) override { position[channel & 15] = SIZE; }
 
     uint8_t write(uint8_t, uint8_t *, uint8_t, bool) override { return 0; }
 
@@ -79,11 +84,15 @@ protected:
     {
         IECFileDevice::reset();
         missing = false;
+        closeAll();
         setActive(wanted());
     }
 
 private:
     static constexpr uint16_t SIZE = 2 + 1024;
+
+    // A channel that is not open has nothing to send.
+    void closeAll() { std::fill_n(position, 16, SIZE); }
 
     uint8_t contents(uint16_t at) const
     {
@@ -93,7 +102,7 @@ private:
 
     const uint8_t number;
     bool missing = false;
-    uint16_t position[16] = {};
+    uint16_t position[16];
 };
 
 std::unique_ptr<Device> devices[LAST + 1];
@@ -108,9 +117,13 @@ void busTask(void *)
     IEC.begin();
     for (;;) {
         IEC.task();
-        // A reset counts when RESET has been low for a while, so the bus code
-        // must go on looking at it.
-        if (IEC.isIdle() && !(mlReadLines() & (ML_LINE_ATN | ML_LINE_RESET))) mlIdleUntilLineChange(IDLE_NS);
+        // In host mode another task has the bus, and task() does nothing. It
+        // spends no time either, so without the sleep that task never ran.
+        // Else a reset counts when RESET has been low for a while, so the bus
+        // code must go on looking at it.
+        if (IEC.isHostMode() || (IEC.isIdle() && !(mlReadLines() & (ML_LINE_ATN | ML_LINE_RESET)))) {
+            mlIdleUntilLineChange(IDLE_NS);
+        }
         taskYIELD();
     }
 }

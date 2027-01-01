@@ -1,8 +1,8 @@
-# The Meatloaf library for VICE, and the tests of its clock and tasks:
+# The Meatloaf library for VICE, and its native tests:
 #   git submodule update --init vice/src/meatloaf/firmware
 #   cmake -S vice/src/meatloaf -B /tmp/build-ml && cmake --build /tmp/build-ml
 #   ctest --test-dir /tmp/build-ml
-# Without the firmware only the clock and tasks are built.
+# Without the firmware only the clock and tasks are built and tested.
 # With -DMEATLOAF_SANITIZE=address,undefined memory errors are found too.
 
 cmake_minimum_required(VERSION 3.16)
@@ -87,20 +87,27 @@ if(BUILD_TESTING)
     target_compile_options(shared_code PRIVATE "${ML_STD_MUTEX}")
     target_link_libraries(shared_code PUBLIC meatloaf_port)
 
-    add_executable(test_clock_tasks tests/native/test_clock_tasks.cpp)
-    target_link_libraries(test_clock_tasks PRIVATE shared_code meatloaf_port)
-    if(NOT MSVC)
-        target_compile_options(test_clock_tasks PRIVATE -Wall -Wextra)
-    endif()
-
     # One ctest per TEST() in the file.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/native/test_clock_tasks.cpp)
-    file(STRINGS tests/native/test_clock_tasks.cpp lines REGEX "^TEST\\(")
-    foreach(line IN LISTS lines)
-        string(REGEX REPLACE "^TEST\\(([a-z0-9_]+)\\).*" "\\1" name "${line}")
-        if(NOT (WIN32 AND name STREQUAL "wait_for_a_socket"))
-            add_test(NAME ${name} COMMAND test_clock_tasks ${name})
-            set_tests_properties(${name} PROPERTIES TIMEOUT 60)
+    function(native_test file)
+        add_executable(${file} tests/native/${file}.cpp)
+        target_link_libraries(${file} PRIVATE ${ARGN})
+        if(NOT MSVC)
+            target_compile_options(${file} PRIVATE -Wall -Wextra)
         endif()
-    endforeach()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/native/${file}.cpp)
+        file(STRINGS tests/native/${file}.cpp lines REGEX "^TEST\\(")
+        foreach(line IN LISTS lines)
+            string(REGEX REPLACE "^TEST\\(([a-z0-9_]+)\\).*" "\\1" name "${line}")
+            if(NOT (WIN32 AND name STREQUAL "wait_for_a_socket"))
+                add_test(NAME ${name} COMMAND ${file} ${name})
+                set_tests_properties(${name} PROPERTIES TIMEOUT 60)
+            endif()
+        endforeach()
+    endfunction()
+
+    native_test(test_clock_tasks shared_code meatloaf_port)
+    if(TARGET meatloaf_firmware)
+        native_test(test_bus_task meatloaf_firmware)
+        target_sources(test_bus_task PRIVATE port/devices.cpp)
+    endif()
 endif()

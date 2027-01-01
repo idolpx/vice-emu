@@ -22,7 +22,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <string>
 
 #include "IECBusHandler.h"
 #include "devices.h"
@@ -112,7 +111,9 @@ EXPORT void ml_restart(uint64_t clk)
 {
     if (!library.started) return;
     if (const char *why = start(clk)) {
-        library.host.log(library.host.ctx, (std::string("Meatloaf did not start again: ") + why).c_str());
+        char text[100];
+        snprintf(text, sizeof text, "Meatloaf did not start again: %s", why);
+        library.host.log(library.host.ctx, text);
     }
 }
 

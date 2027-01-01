@@ -353,6 +353,8 @@ static bool block(uint64_t until)
     return !ml.stopping;
 }
 
+void mlSleepNs(uint64_t ns) { block(mlAdd(mlNow(), ns)); }
+
 // Wakes the first of those that wait at this end of a queue.
 static void wakeOne(const void *what, bool toSend)
 {
@@ -469,6 +471,7 @@ bool mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz)
     ml.start = mlCycleToNs(startCycle);
     mlSetNow(ml.start);
     ml.runEnd = ml.start;
+    ml.changedAt = ml.start;
     if (++ml.starts == 0) ml.starts = 1;
     ml.interrupts = true;
     off = false;

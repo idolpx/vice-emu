@@ -64,6 +64,10 @@ bool mlTasksOff();
 
 // ---- for the firmware ----
 
+// Lets others run for exactly this long: vTaskDelay() goes by whole ticks. With
+// interrupts off, or outside a task, it only spends the time.
+void mlSleepNs(uint64_t ns);
+
 // Sleeps until ATN or RESET changes or the ATN handler has run, at most this
 // long. Returns at once if that has happened since this task last returned
 // from here, so that none is missed.
