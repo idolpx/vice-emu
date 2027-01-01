@@ -294,6 +294,32 @@ static const ml_host_t host = { NULL, host_read_lines, host_set_pulls, host_log 
 /* The numbers in use that the library was last told. */
 static uint64_t numbers_told;
 
+/* The library does nothing before this cycle of its clock. VICE runs a drive
+   after every instruction of the computer, and not calling the library each time
+   is most of what an idle Meatloaf would cost. */
+static uint64_t run_next = 0;
+/* How far its clock was run. */
+static uint64_t library_at = 0;
+
+static uint64_t run_library(uint64_t clk)
+{
+    uint64_t next;
+
+    library_runs++;
+    next = api.ml_run_until(clk);
+    library_runs--;
+    library_at = clk;
+    return next;
+}
+
+/* Before it is told something: it goes on from the time it believes it is. */
+static void run_library_up_to(uint64_t clk)
+{
+    if (library_at < clk) {
+        run_library(clk);
+    }
+}
+
 /* VICE takes a number, or gives it back, by several settings in several places.
    So this looks at the result, each time before the library runs: that is at
    least every RUN_AT_LEAST_EVERY cycles, and before the computer changes a line
@@ -304,6 +330,8 @@ static void tell_numbers(void)
 
     if (numbers != numbers_told) {
         numbers_told = numbers;
+        run_library_up_to(run_from);
+        run_next = 0;
         library_runs++;
         api.ml_set_devices_taken(numbers);
         library_runs--;
@@ -312,6 +340,7 @@ static void tell_numbers(void)
 
 static void run_next_at(uint64_t clk)
 {
+    run_next = clk;
     alarm_set(run_alarm, clk - clock_offset);
 }
 
@@ -323,7 +352,7 @@ static void run_next_at(uint64_t clk)
    library inside itself. */
 void meatloaf_run_to(CLOCK clk)
 {
-    uint64_t next;
+    uint64_t next = 0;
 
     if (library == NULL || change_waits) {
         return;
@@ -340,9 +369,9 @@ void meatloaf_run_to(CLOCK clk)
     }
     run_end = clk + clock_offset;
     tell_numbers();
-    library_runs++;
-    next = api.ml_run_until(run_end);
-    library_runs--;
+    if (run_end >= run_next) {
+        next = run_library(run_end);
+    }
     if (meatloaf_talks && serial_iec_device_any()) {
         /* Not later than the computer, which runs them next. */
         run_devices(run_end);
@@ -352,7 +381,7 @@ void meatloaf_run_to(CLOCK clk)
     run_from = run_end;
     log_lines(run_end);
 
-    if (change_waits) {
+    if (change_waits || run_end < run_next) {
         return;
     }
     if (next <= run_end) {
@@ -378,6 +407,7 @@ static void tell_lines(void)
     if (change_waits) {
         return;
     }
+    run_library_up_to(run_end);
     library_runs++;
     api.ml_lines_changed(run_end, lines_now());
     library_runs--;
@@ -457,6 +487,7 @@ static void restart_library(void)
     library_runs++;
     api.ml_restart(run_end, (double)library_rate);
     library_runs--;
+    library_at = run_end;
     drop_pulls();
     reset_is_meatloafs = 0;
     log_lines(run_end);
@@ -640,7 +671,7 @@ done:
 static void connect_bus(void)
 {
     clock_offset = 0;
-    run_from = run_end = devices_at = maincpu_clk;
+    run_from = run_end = library_at = devices_at = maincpu_clk;
     reentry_logged = 0;
     meatloaf_talks = 0;
     reset_is_meatloafs = 0;
