@@ -208,6 +208,76 @@ void iecbus_cpu_undump(uint8_t data)
     iec_old_atn = iecbus.cpu_bus & 0x10;
 }
 
+/* Tell the drives when ATN is no longer what they were last told.
+   NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
+static void iecbus_atn_changed(void)
+{
+    unsigned int dnr;
+
+    if (iec_old_atn == (iecbus.cpu_bus & 0x10)) {
+        return;
+    }
+    iec_old_atn = iecbus.cpu_bus & 0x10;
+
+    for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
+        if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
+            diskunit_context_t *unit = diskunit_context[dnr];
+
+            switch (unit->type) {
+                case DRIVE_TYPE_1581:
+                    if (!iec_old_atn) {
+                        ciacore_set_flag(unit->cia1581);
+                    }
+                    break;
+                case DRIVE_TYPE_2000:
+                case DRIVE_TYPE_4000:
+                    viacore_signal(unit->via4000, VIA_SIG_CA2,
+                                   iec_old_atn ? 0 : VIA_SIG_RISE);
+                    break;
+                case DRIVE_TYPE_CMDHD:
+                    viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
+                                   iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
+                    break;
+                default:
+                    viacore_signal(unit->via1d1541, VIA_SIG_CA1,
+                                   iec_old_atn ? 0 : VIA_SIG_RISE);
+            }
+        }
+    }
+}
+
+/* What each drive puts on the bus: its output port, and its hardware's own
+   answer to ATN on DATA.
+   NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
+static void iecbus_recompute_drives(void)
+{
+    unsigned int dnr;
+
+    for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
+        if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
+            unsigned int unit;
+            unit = dnr + 8;
+
+            switch (diskunit_context[dnr]->type) {
+                case DRIVE_TYPE_1581:
+                case DRIVE_TYPE_2000:
+                case DRIVE_TYPE_4000:
+                case DRIVE_TYPE_CMDHD:
+                    iecbus.drv_bus[unit] = (((iecbus.drv_data[unit] << 3) & 0x40)
+                                            | ((iecbus.drv_data[unit] << 6)
+                                               & ((iecbus.drv_data[unit]
+                                                   | iecbus.cpu_bus) << 3) & 0x80));
+                    break;
+                default:
+                    iecbus.drv_bus[unit] = (((iecbus.drv_data[unit] << 3) & 0x40)
+                                            | ((iecbus.drv_data[unit] << 6)
+                                               & ((uint32_t)(~iecbus.drv_data[unit]
+                                                   ^ iecbus.cpu_bus) << 3) & 0x80));
+            }
+        }
+    }
+}
+
 /* No drive is enabled.  */
 static uint8_t iecbus_cpu_read_conf0(CLOCK clock)
 {
@@ -233,7 +303,6 @@ static uint8_t iecbus_cpu_read_conf1(CLOCK clock)
     return iecbus.cpu_port;
 }
 
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
 static void iecbus_cpu_write_conf1(uint8_t data, CLOCK clock)
 {
     diskunit_context_t *unit = diskunit_context[0];
@@ -244,45 +313,8 @@ static void iecbus_cpu_write_conf1(uint8_t data, CLOCK clock)
 
     iec_update_cpu_bus(data);
 
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-        switch (unit->type) {
-            case DRIVE_TYPE_1581:
-                if (!iec_old_atn) {
-                    ciacore_set_flag(unit->cia1581);
-                }
-                break;
-            case DRIVE_TYPE_2000:
-            case DRIVE_TYPE_4000:
-                viacore_signal(unit->via4000, VIA_SIG_CA2,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-                break;
-            case DRIVE_TYPE_CMDHD:
-                viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                               iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                break;
-            default:
-                viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-        }
-    }
-
-    switch (unit->type) {
-        case DRIVE_TYPE_1581:
-        case DRIVE_TYPE_2000:
-        case DRIVE_TYPE_4000:
-        case DRIVE_TYPE_CMDHD:
-            iecbus.drv_bus[8] = (((iecbus.drv_data[8] << 3) & 0x40)
-                                 | ((iecbus.drv_data[8] << 6)
-                                    & ((iecbus.drv_data[8] | iecbus.cpu_bus) << 3)
-                                    & 0x80));
-            break;
-        default:
-            iecbus.drv_bus[8] = (((iecbus.drv_data[8] << 3) & 0x40)
-                                 | ((iecbus.drv_data[8] << 6)
-                                    & ((uint32_t)(~iecbus.drv_data[8] ^ iecbus.cpu_bus) << 3)
-                                    & 0x80));
-    }
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
     iec_update_ports();
 }
 
@@ -296,7 +328,6 @@ static uint8_t iecbus_cpu_read_conf2(CLOCK clock)
     return iecbus.cpu_port;
 }
 
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
 static void iecbus_cpu_write_conf2(uint8_t data, CLOCK clock)
 {
     diskunit_context_t *unit = diskunit_context[1];
@@ -307,46 +338,8 @@ static void iecbus_cpu_write_conf2(uint8_t data, CLOCK clock)
 
     iec_update_cpu_bus(data);
 
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-        switch (unit->type) {
-            case DRIVE_TYPE_1581:
-                if (!iec_old_atn) {
-                    ciacore_set_flag(unit->cia1581);
-                }
-                break;
-            case DRIVE_TYPE_2000:
-            case DRIVE_TYPE_4000:
-                viacore_signal(unit->via4000, VIA_SIG_CA2,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-                break;
-            case DRIVE_TYPE_CMDHD:
-                viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                               iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                break;
-            default:
-                viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-        }
-    }
-
-    switch (unit->type) {
-        case DRIVE_TYPE_1581:
-        case DRIVE_TYPE_2000:
-        case DRIVE_TYPE_4000:
-        case DRIVE_TYPE_CMDHD:
-            iecbus.drv_bus[9] = (((iecbus.drv_data[9] << 3) & 0x40)
-                                 | ((iecbus.drv_data[9] << 6)
-                                    & ((iecbus.drv_data[9] | iecbus.cpu_bus) << 3)
-                                    & 0x80));
-            break;
-        default:
-            iecbus.drv_bus[9] = (((iecbus.drv_data[9] << 3) & 0x40)
-                                 | ((iecbus.drv_data[9] << 6)
-                                    & ((uint32_t)(~iecbus.drv_data[9] ^ iecbus.cpu_bus) << 3)
-                                    & 0x80));
-    }
-
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
     iec_update_ports();
 }
 
@@ -360,11 +353,8 @@ static uint8_t iecbus_cpu_read_conf3(CLOCK clock)
     return iecbus.cpu_port;
 }
 
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
 static void iecbus_cpu_write_conf3(uint8_t data, CLOCK clock)
 {
-    unsigned int dnr;
-
     drive_catch_up_hook(clock);
     serial_iec_device_exec(clock);
 
@@ -372,59 +362,8 @@ static void iecbus_cpu_write_conf3(uint8_t data, CLOCK clock)
 
     iec_update_cpu_bus(data);
 
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-
-        for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
-            if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
-                diskunit_context_t *unit = diskunit_context[dnr];
-
-                switch (diskunit_context[dnr]->type) {
-                    case DRIVE_TYPE_1581:
-                        if (!iec_old_atn) {
-                            ciacore_set_flag(unit->cia1581);
-                        }
-                        break;
-                    case DRIVE_TYPE_2000:
-                    case DRIVE_TYPE_4000:
-                        viacore_signal(unit->via4000, VIA_SIG_CA2,
-                                       iec_old_atn ? 0 : VIA_SIG_RISE);
-                        break;
-                    case DRIVE_TYPE_CMDHD:
-                        viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                                       iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                        break;
-                    default:
-                        viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                                       iec_old_atn ? 0 : VIA_SIG_RISE);
-                }
-            }
-        }
-    }
-
-    for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
-        if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
-            unsigned int unit;
-            unit = dnr + 8;
-
-            switch (diskunit_context[dnr]->type) {
-                case DRIVE_TYPE_1581:
-                case DRIVE_TYPE_2000:
-                case DRIVE_TYPE_4000:
-                case DRIVE_TYPE_CMDHD:
-                    iecbus.drv_bus[unit] = (((iecbus.drv_data[unit] << 3) & 0x40)
-                                            | ((iecbus.drv_data[unit] << 6)
-                                               & ((iecbus.drv_data[unit]
-                                                   | iecbus.cpu_bus) << 3) & 0x80));
-                    break;
-                default:
-                    iecbus.drv_bus[unit] = (((iecbus.drv_data[unit] << 3) & 0x40)
-                                            | ((iecbus.drv_data[unit] << 6)
-                                               & ((uint32_t)(~iecbus.drv_data[unit]
-                                                   ^ iecbus.cpu_bus) << 3) & 0x80));
-            }
-        }
-    }
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
 
     iec_update_ports();
 }
