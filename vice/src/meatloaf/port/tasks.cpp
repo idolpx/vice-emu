@@ -447,14 +447,17 @@ static MlTask *newTask(TaskFunction_t code, const char *name, size_t stack, void
 {
     MlCore *core = ml.core;
     mco_desc desc = mco_desc_init(taskEntry, std::max(stack, MIN_STACK));
-    mco_coro *co = nullptr;
-    if (mco_create(&co, &desc) != MCO_SUCCESS) return nullptr;
+    // These can throw, so they come before the stack.
+    const char *kept = core->names.insert(name ? name : "").first->c_str();
     core->tasks.emplace_back();
     MlTask *t = &core->tasks.back();
-    t->co = co;
+    if (mco_create(&t->co, &desc) != MCO_SUCCESS) {
+        core->tasks.pop_back();
+        return nullptr;
+    }
     t->code = code;
     t->arg = arg;
-    t->name = core->names.insert(name ? name : "").first->c_str();
+    t->name = kept;
     t->id = ++core->ids;
     t->priority = priority;
     t->lineChanges = core->lineChanges;

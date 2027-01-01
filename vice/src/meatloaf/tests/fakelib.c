@@ -11,7 +11,8 @@
    Empty lines and lines that start with # are skipped. What it logs:
 
        fake: start             and "stop", "restart"
-       fake: <name> = <value>  every setting, at the start
+       fake: <name> = <value>  every setting, at the start; clock_hz also when
+                               ml_restart() changes it
        fake: 1000 read ATN CLK
        fake: 1000 say hello
        fake: 1000 told ATN CLK the lines VICE gave to ml_lines_changed()
@@ -48,6 +49,7 @@ static const char *const line_names[] = { "ATN", "CLK", "DATA", "SRQ", "RESET" }
 
 static ml_host_t host;
 static uint64_t start_clk;
+static double clock_hz;
 static action_t actions[MAX_ACTIONS];
 static int action_count, next_action;
 static int running;
@@ -180,7 +182,8 @@ int ml_start(const ml_host_t *new_host, const ml_config_t *config, char *error, 
     host = *new_host;
     start_clk = config->start_clk;
     say("fake: start");
-    say("fake: clock_hz = %.0f", config->clock_hz);
+    clock_hz = config->clock_hz;
+    say("fake: clock_hz = %.0f", clock_hz);
     say("fake: flash_dir = %s", config->flash_dir);
     say("fake: sd_dir = %s", config->sd_dir);
     say("fake: console_log = %s", config->console_log ? config->console_log : "(none)");
@@ -231,10 +234,14 @@ void ml_set_devices_taken(uint64_t taken)
 
 #ifndef FAKE_WITHOUT_RESTART
 /* The script goes on where it was: its cycles count from ml_start(). */
-void ml_restart(uint64_t clk)
+void ml_restart(uint64_t clk, double new_hz)
 {
     check_not_running("ml_restart");
     say("fake: restart");
+    if (new_hz != clock_hz) {
+        clock_hz = new_hz;
+        say("fake: clock_hz = %.0f", clock_hz);
+    }
     host.set_pulls(host.ctx, clk, 0);
 }
 #endif

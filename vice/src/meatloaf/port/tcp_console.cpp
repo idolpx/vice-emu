@@ -22,11 +22,13 @@
 #include "tcp_console.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -48,6 +50,11 @@ constexpr char PROMPT[] = "meatloaf[/]# ";
 constexpr size_t MAX_LINE = 1024;
 constexpr size_t MAX_UNSENT = 64 * 1024;
 constexpr uint64_t PAUSE_NS = 1000000;
+// How long a client that has ended may take nothing of what is still to send.
+constexpr std::chrono::seconds LAST_ANSWERS(5);
+// A client whose link is gone is given up after half a minute: 4 questions, one
+// every 5 seconds, after 10 quiet ones.
+constexpr int QUIET_S = 10, ASK_S = 5, ASK_TIMES = 4, LOST_S = QUIET_S + ASK_S * ASK_TIMES;
 
 // Where in a telnet command the input is (RFC 854).
 enum class Telnet { Text, Command, Option, Parameters, ParametersCommand };
@@ -59,8 +66,15 @@ struct {
     std::string line;
     bool tooLong, firstLine, afterCR;
     bool running;                       // a command
+    bool ending;                        // only what is unsent still goes out
+    std::chrono::steady_clock::time_point lastSent;
     Telnet telnet;
 } console;
+
+bool setOption(int s, int level, int option, int value)
+{
+    return setsockopt(s, level, option, (const char *)&value, sizeof value) == 0;
+}
 
 #ifdef _WIN32
 int lastError() { return WSAGetLastError(); }
@@ -74,6 +88,16 @@ void prepare(int s)
     u_long on = 1;
     ioctlsocket((SOCKET)s, FIONBIO, &on);
 }
+
+void noticeLostLink(int s)
+{
+    DWORD size;
+    tcp_keepalive ask = { 1, QUIET_S * 1000, (LOST_S - QUIET_S) * 1000 / 10 };    // always 10 times
+    WSAIoctl((SOCKET)s, SIO_KEEPALIVE_VALS, &ask, sizeof ask, nullptr, 0, &size, nullptr, nullptr);
+#ifdef TCP_MAXRT
+    setOption(s, IPPROTO_TCP, TCP_MAXRT, LOST_S);
+#endif
+}
 #else
 bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 bool portInUse() { return errno == EADDRINUSE; }
@@ -86,13 +110,28 @@ void prepare(int s)
     fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
     fcntl(s, F_SETFD, FD_CLOEXEC);
 }
-#endif
 
-void setOption(int s, int level, int option)
+// The system asks a quiet client whether it is there. It does not while an
+// answer is not confirmed: that has a limit of its own.
+void noticeLostLink(int s)
 {
-    int on = 1;
-    setsockopt(s, level, option, (const char *)&on, sizeof on);
+    setOption(s, SOL_SOCKET, SO_KEEPALIVE, 1);
+#ifdef TCP_KEEPIDLE
+    setOption(s, IPPROTO_TCP, TCP_KEEPIDLE, QUIET_S);
+#elif defined(TCP_KEEPALIVE)
+    setOption(s, IPPROTO_TCP, TCP_KEEPALIVE, QUIET_S);      // macOS
+#endif
+#ifdef TCP_KEEPINTVL
+    setOption(s, IPPROTO_TCP, TCP_KEEPINTVL, ASK_S);
+    setOption(s, IPPROTO_TCP, TCP_KEEPCNT, ASK_TIMES);
+#endif
+#ifdef TCP_USER_TIMEOUT
+    setOption(s, IPPROTO_TCP, TCP_USER_TIMEOUT, LOST_S * 1000);
+#elif defined(TCP_RXT_CONNDROPTIME)
+    setOption(s, IPPROTO_TCP, TCP_RXT_CONNDROPTIME, LOST_S);    // macOS
+#endif
 }
+#endif
 
 void disconnect()
 {
@@ -114,6 +153,7 @@ void sendUnsent()
             break;
         }
         sent += (size_t)n;
+        console.lastSent = std::chrono::steady_clock::now();
     }
     console.unsent.erase(0, sent);
 }
@@ -131,6 +171,13 @@ void print(const char *format, ...)
         serialPrintf("TCP console: disconnected, the client does not read\r\n");
         disconnect();
     }
+}
+
+// What is unsent still goes out, see sendLast().
+void endConnection()
+{
+    console.ending = true;
+    console.lastSent = std::chrono::steady_clock::now();
 }
 
 // Any page in a browser can send a request to a port of this computer, and the
@@ -159,7 +206,7 @@ void endLine()
     size_t start = line.find_first_not_of(' ');
     if (start != std::string::npos) line = line.substr(start, line.find_last_not_of(' ') + 1 - start);
     if (line == "exit") {
-        disconnect();
+        endConnection();
         return;
     }
     if (tooLong) {
@@ -217,12 +264,22 @@ void receive()
 {
     char data[1024];
     auto n = recv(console.client, data, sizeof data, 0);
-    if (n < 0 && wouldBlock()) return;
-    if (n <= 0) {
-        disconnect();
+    if (n < 0) {
+        if (!wouldBlock()) disconnect();
         return;
     }
-    for (int i = 0; i < (int)n && console.client >= 0; i++) receiveByte((uint8_t)data[i]);
+    if (n == 0) endConnection();    // it may still read
+    for (int i = 0; i < (int)n && console.client >= 0 && !console.ending; i++) receiveByte((uint8_t)data[i]);
+}
+
+void sendLast()
+{
+    // What came after the end is read, or closing would also throw away
+    // answers that are on their way.
+    char data[1024];
+    for (int i = 0; i < 64 && recv(console.client, data, sizeof data, 0) > 0; i++) {}
+    sendUnsent();
+    if (console.unsent.empty() || std::chrono::steady_clock::now() - console.lastSent > LAST_ANSWERS) disconnect();
 }
 
 void acceptClient()
@@ -230,14 +287,18 @@ void acceptClient()
     int s = (int)accept(console.listener, nullptr, nullptr);
     if (s < 0) return;
     prepare(s);
-    setOption(s, IPPROTO_TCP, TCP_NODELAY);
 #ifdef SO_NOSIGPIPE
-    setOption(s, SOL_SOCKET, SO_NOSIGPIPE);
+    if (!setOption(s, SOL_SOCKET, SO_NOSIGPIPE, 1)) {   // writing could end VICE
+        closeSocket(s);
+        return;
+    }
 #endif
+    setOption(s, IPPROTO_TCP, TCP_NODELAY, 1);
+    noticeLostLink(s);
     console.client = s;
     console.unsent.clear();
     console.line.clear();
-    console.tooLong = console.afterCR = console.running = false;
+    console.tooLong = console.afterCR = console.running = console.ending = false;
     console.firstLine = true;
     console.telnet = Telnet::Text;
     print("Welcome to Meatloaf!\r\n\r\n%s", PROMPT);
@@ -256,12 +317,13 @@ std::string tcpConsoleOpen(int port, bool remoteAccess)
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(remoteAccess ? INADDR_ANY : INADDR_LOOPBACK);
     address.sin_port = htons((uint16_t)port);
+    console.listener = s;       // closed at ml_stop(), also if memory runs out here
     if (s >= 0) {
         prepare(s);
 #ifdef _WIN32
-        setOption(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE);
+        setOption(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
 #else
-        setOption(s, SOL_SOCKET, SO_REUSEADDR);     // not in use by what has ended
+        setOption(s, SOL_SOCKET, SO_REUSEADDR, 1);     // not in use by what has ended
 #endif
     }
     socklen_t size = sizeof address;
@@ -269,13 +331,9 @@ std::string tcpConsoleOpen(int port, bool remoteAccess)
         || getsockname(s, (sockaddr *)&address, &size) != 0) {
         std::string text = "TCP port " + std::to_string(port)
                            + (portInUse() ? " is in use" : " cannot be opened: " + errorText());
-        if (s >= 0) closeSocket(s);
-#ifdef _WIN32
-        WSACleanup();
-#endif
+        tcpConsoleClose();
         return text;
     }
-    console.listener = s;
     return std::string("TCP console on ") + (remoteAccess ? "0.0.0.0:" : "127.0.0.1:")
            + std::to_string(ntohs(address.sin_port))
            + (remoteAccess ? ", open to other computers" : "");
@@ -283,8 +341,8 @@ std::string tcpConsoleOpen(int port, bool remoteAccess)
 
 void tcpConsoleClose()
 {
-    if (console.listener < 0) return;
     disconnect();
+    if (console.listener < 0) return;
     closeSocket(console.listener);
     console.listener = -1;
 #ifdef _WIN32
@@ -302,6 +360,8 @@ void tcpConsoleRun()
         if (console.client < 0) {
             mlWaitSocket(console.listener, false);
             acceptClient();
+        } else if (console.ending) {
+            sendLast();
         } else {
             if (console.unsent.empty()) mlWaitSocket(console.client, false);
             else sendUnsent();

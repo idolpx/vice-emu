@@ -339,8 +339,12 @@ class FakeScript(WithFake):
         self.assertEqual(2**64 - 1, self.run_until(5000))
         self.assertEqual([("pull", 1050, 0), ("pull", 1060, 0x1C)], self.calls)
         self.calls.clear()
-        self.library.ml_restart(ctypes.c_uint64(6000))
-        self.assertEqual(["fake: restart", ("pull", 6000, 0)], self.calls)
+        for rate in (985248, 1022730):
+            self.library.ml_restart(ctypes.c_uint64(6000),
+                                    ctypes.c_double(rate))
+        self.assertEqual(["fake: restart", ("pull", 6000, 0),
+                          "fake: restart", "fake: clock_hz = 1022730",
+                          ("pull", 6000, 0)], self.calls)
 
     def test_bad_script(self):
         for line in ("x read", "10", "10 pull", "10 pull FOO", "10 pull - ATN",

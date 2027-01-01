@@ -68,7 +68,7 @@ typedef int (*ml_start_t)(const ml_host_t *, const ml_config_t *, char *, size_t
 typedef uint64_t (*ml_run_until_t)(uint64_t);
 typedef void (*ml_lines_changed_t)(uint64_t, uint8_t);
 typedef void (*ml_set_devices_taken_t)(uint64_t);
-typedef void (*ml_restart_t)(uint64_t);
+typedef void (*ml_restart_t)(uint64_t, double);
 typedef void (*ml_stop_t)(void);
 
 static struct {
@@ -391,10 +391,13 @@ void meatloaf_snapshot_start(void)
     }
 }
 
+/* The cycles per second the library was told. */
+static long library_rate;
+
 static void restart_library(void)
 {
     library_runs++;
-    api.ml_restart(run_end);
+    api.ml_restart(run_end, (double)library_rate);
     library_runs--;
     drop_pulls();
     reset_is_meatloafs = 0;
@@ -532,9 +535,6 @@ static int look_up_functions(void *handle)
     return 0;
 }
 
-/* The cycles per second the library was started with. */
-static long library_rate;
-
 static int start_library(void)
 {
     char error[256] = "";
@@ -660,30 +660,21 @@ static int switch_on(void)
     return 0;
 }
 
-/* So that VICE's devices and Meatloaf have seen all up to now. */
-static void stop_library(void)
+static void switch_off(void)
 {
+    /* So that VICE's devices and Meatloaf have seen all up to now. */
     meatloaf_run_to(maincpu_clk);
     library_runs++;
     api.ml_stop();
     library_runs--;
-}
-
-/* After ml_stop(), or a start that failed. */
-static void unload(void)
-{
     disconnect_bus();
     vice_dynlib_close(library);
     library = NULL;
     log_message(meatloaf_log, "off");
 }
 
-static void switch_off(void)
-{
-    stop_library();
-    unload();
-}
-
+/* Not off and on: that would bring the settings changed since it was switched
+   on, and its console would be closed. */
 void meatloaf_clock_rate_changed(void)
 {
     long rate = machine_get_cycles_per_second();
@@ -697,14 +688,10 @@ void meatloaf_clock_rate_changed(void)
         change_later();
         return;
     }
-    stop_library();
+    meatloaf_run_to(maincpu_clk);
     run_devices(run_end);
-    drop_pulls();
-    if (start_library() < 0) {
-        unload();
-        meatloaf_resource = 0;
-        return;
-    }
+    library_rate = rate;
+    restart_library();
     run_next_at(run_end + 1);
     log_message(meatloaf_log,
                 "started again: the computer now runs at %ld cycles a second",

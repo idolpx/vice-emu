@@ -8393,8 +8393,9 @@ effect when Meatloaf is switched on again.
 Meatloaf has a console on a TCP port, for any telnet or terminal program. It is
 off at first. @code{-meatloaftcp 2323} opens it on port 2323, and
 @code{telnet 127.0.0.1 2323} then connects to it. VICE's log says which port is
-open. One program can be connected at a time; the next one waits. These are the
-commands:
+open. One program can be connected at a time; the next one waits. If its
+computer is gone from the network, the connection is given up after half a
+minute. These are the commands:
 
 @table @code
 @item help

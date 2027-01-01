@@ -433,14 +433,16 @@ class Interrupted(Bus):
                 self.assert_load_works(v)
 
     def test_other_clock_rate(self):
-        """PAL to NTSC: the library starts again with the new rate."""
+        """PAL to NTSC: the library restarts with the new rate. It is not
+        started anew, which would bring settings changed meanwhile."""
         with self.vice([], *self.DISK, self.media["d64"]) as v:
             v.run_until_screen("READY.", READY)
             v.set_resource("MachineVideoStandard", 2)
             self.assertEqual(
                 ["985248", "1022730"],
                 re.findall(r"fake: clock_hz = (\d+)", v.log))
-            self.assertEqual(1, len(re.findall(r"fake: stop$", v.log, re.M)))
+            self.assertEqual(1, v.log.count("fake: start\n"))
+            self.assertNotIn("fake: stop\n", v.log)
             self.assertIn("Meatloaf: started again: the computer now runs at "
                           "1022730 cycles a second", v.log)
             self.assertEqual(1, v.get_resource("Meatloaf"))
@@ -551,7 +553,8 @@ class StoppedInDrive(Bus):
             self.assertEqual(["985248", "1022730"],
                              re.findall(r"fake: clock_hz = (\d+)", v.log))
             self.assertEqual(1, v.get_resource("Meatloaf"))
-            self.assertEqual(1, self.events(v).count("stop"))
+            self.assertNotIn("stop", self.events(v))
+            self.assertNotIn("start", self.events(v))
             self.assert_load_works_after_reset(v)
 
     def test_clock_rate_and_off(self):

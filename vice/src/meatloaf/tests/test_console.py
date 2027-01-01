@@ -4,9 +4,14 @@ They need the real library: see test_devices.py.
 """
 
 import contextlib
+import ctypes
+import fcntl
 import os
 import re
+import shutil
 import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -29,6 +34,30 @@ def own_address():
             return None
         address = s.getsockname()[0]
         return None if address.startswith("127.") else address
+
+
+def accepted_socket(pid, port, client):
+    """A copy of the socket that process has for this client, or None. Linux."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    process = os.pidfd_open(pid)
+    try:
+        for name in os.listdir("/proc/%d/fd" % pid):
+            with contextlib.suppress(FileNotFoundError):
+                if not os.readlink("/proc/%d/fd/%s"
+                                   % (pid, name)).startswith("socket:"):
+                    continue
+            fd = libc.syscall(438, process, int(name), 0)   # pidfd_getfd
+            if fd < 0:
+                continue
+            s = socket.socket(fileno=fd)
+            with contextlib.suppress(OSError):
+                if (s.family == socket.AF_INET and s.getsockname()[1] == port
+                        and s.getpeername() == client):
+                    return s
+            s.close()
+    finally:
+        os.close(process)
+    return None
 
 
 class Consoles(Library):
@@ -244,6 +273,70 @@ class Connections(Consoles):
                     self.fail("still connected after %d bytes" % sent)
             self.assertIn(STATE, v.console("iec state"))
 
+    def answers_that_wait(self, v, log):
+        """How many answers to "help" the PC keeps for a client that does not
+        read, and half of what Meatloaf keeps then."""
+        with Console(v, small_window=True) as c:
+            for count in range(20, 40_000, 20):
+                c.send("help\r\n" * 20)
+                v.run(40_000)
+                with open(log) as f:
+                    if "the client does not read" in f.read():
+                        return count - 32 * 1024 // len(v.console("help"))
+        self.fail("still connected")
+
+    def test_answers_before_the_end(self):
+        """All come, also if the client has not read them yet when it ends."""
+        log = os.path.join(self.folder, "end.log")
+        with self.start("-meatloafconsolelog", log) as v:
+            answer = v.console("help") + PROMPT
+            count = self.answers_that_wait(v, log)
+            for name in ("exit", "half closed"):
+                with self.subTest(name), Console(v, small_window=True) as c:
+                    c.until()
+                    for _ in range(count // 20):
+                        c.send("help\r\n" * 20)
+                        v.run(40_000)
+                    if name == "exit":
+                        c.send("exit\r\nbaud\r\n")
+                    else:
+                        c.socket.shutdown(socket.SHUT_WR)
+                    v.run(100_000)
+                    self.assertEqual(answer * (count // 20 * 20),
+                                     c.until_closed())
+
+    def test_end_without_reading(self):
+        log = os.path.join(self.folder, "no-end.log")
+        with self.start("-meatloafconsolelog", log) as v:
+            count = self.answers_that_wait(v, log)
+            with Console(v, small_window=True) as c:
+                for _ in range(count // 20):
+                    c.send("help\r\n" * 20)
+                    v.run(40_000)
+                c.send("exit\r\n")
+                v.run(100_000)
+                self.assertIn(STATE, v.console("iec state"))
+
+    def test_lost_link_options(self):
+        """A client that is gone without a word is noticed in half a minute."""
+        with self.start() as v, Console(v) as c:
+            c.until()
+            s = accepted_socket(v._process.pid, v.console_port(),
+                                c.socket.getsockname())
+            if not s:
+                self.skipTest("no way to look into the emulator's sockets")
+            with s:
+                def option(level, name):
+                    return s.getsockopt(level, name)
+
+                tcp = socket.IPPROTO_TCP
+                self.assertEqual(1, option(socket.SOL_SOCKET,
+                                           socket.SO_KEEPALIVE))
+                self.assertEqual(10, option(tcp, socket.TCP_KEEPIDLE))
+                self.assertEqual(5, option(tcp, socket.TCP_KEEPINTVL))
+                self.assertEqual(4, option(tcp, socket.TCP_KEEPCNT))
+                self.assertEqual(30_000, option(tcp, socket.TCP_USER_TIMEOUT))
+
     def test_reset_keeps_the_connection(self):
         """The port stays the same, or 0 would give a new one each time."""
         with self.start_with_1541() as v, Console(v) as c:
@@ -257,6 +350,42 @@ class Connections(Consoles):
                              c.until())
             self.assertIn(STATE, c.command("iec state"))
             self.assertEqual(port, v.console_port())
+
+    def test_clock_rate_keeps_the_connection(self):
+        """And nothing that was set meanwhile, least of all remote access."""
+        log = os.path.join(self.folder, "rate.log")
+        with self.start("-meatloafconsolelog", log) as v, Console(v) as c:
+            v.run_until_screen("READY.", READY)
+            port = v.console_port()
+            c.until()
+            v.set_resource("MeatloafRemoteAccess", 1)
+            v.set_resource("MeatloafTCPPort", _free_port())
+            v.set_resource("MeatloafConsoleLog", log + "2")
+            v.set_resource("MeatloafDevices", "9")
+            with open(log) as f:
+                before = f.read()
+            self.assertIn("Devices: 4, 9,", before)
+            v.set_resource("MachineVideoStandard", 2)
+            v.run(100_000)
+            self.assertIn("now runs at 1022730 cycles", v.log)
+            self.assertIn(STATE, c.command("iec state"))
+            self.assertEqual([str(port)],
+                             re.findall(r"TCP console on 127.0.0.1:(\d+)\n",
+                                        v.log))
+            self.assertNotIn("open to other computers", v.log)
+            with open(log) as f:
+                after = f.read()
+            self.assertTrue(after.startswith(before))
+            self.assertGreater(after.count("Devices: 4, 9,"), 1)
+            self.assertNotIn("Devices: 9\n", after)
+            self.assertFalse(os.path.exists(log + "2"))
+            # Switched on again it has the new settings.
+            v.set_resource("MeatloafRemoteAccess", 0)
+            v.set_resource("Meatloaf", 0)
+            c.until_closed()
+            v.set_resource("Meatloaf", 1)
+            self.assertEqual(v.get_resource("MeatloafTCPPort"),
+                             v.console_port())
 
     def test_switching_off_closes_it(self):
         with self.start() as v, Console(v) as c:
@@ -281,6 +410,51 @@ class Connections(Consoles):
             v.resume()
             self.assertIn(STATE, c.until())
             v.stop()
+
+
+def drop_packets(port):
+    """From and to this port. Only in a network namespace of its own."""
+    for side in ("--sport", "--dport"):
+        subprocess.run(["iptables", "-A", "INPUT", "-p", "tcp", side,
+                        str(port), "-j", "DROP"], check=True)
+
+
+class LostLink(Consoles):
+    """In a network of its own, which is gone with the process."""
+
+    def test_lost_link(self):
+        if "MEATLOAF_OWN_NETWORK" not in os.environ:
+            self.run_in_own_network()
+            return
+        with socket.socket() as s:      # lo is down in a new network
+            fcntl.ioctl(s, 0x8914, struct.pack("16sH14x", b"lo", 1))
+        # One has nothing under way when the link goes, the other an answer.
+        with self.start() as idle, self.start() as answering:
+            with Console(idle) as a, Console(answering) as b:
+                a.until()
+                b.until()
+                b.send("help\r\n")
+                for c in (a, b):
+                    drop_packets(c.socket.getsockname()[1])
+                begin = time.monotonic()
+                for v in (idle, answering):
+                    with Console(v) as next_client:
+                        next_client.until(timeout=60)
+                        self.assertIn(STATE, next_client.command("iec state"))
+                self.assertGreater(time.monotonic() - begin, 15)
+
+    def run_in_own_network(self):
+        own = ["unshare", "--user", "--map-root-user", "--net"]
+        if not shutil.which("iptables") or not shutil.which("unshare") \
+                or subprocess.run(own + ["iptables", "-L"],
+                                  capture_output=True).returncode:
+            self.skipTest("no network of its own, or no iptables")
+        done = subprocess.run(
+            own + [sys.executable, os.path.abspath(__file__),
+                   "LostLink.test_lost_link"],
+            env=dict(os.environ, MEATLOAF_OWN_NETWORK="1"),
+            capture_output=True, text=True, timeout=200)
+        self.assertEqual(0, done.returncode, done.stderr)
 
 
 class Log(Consoles):

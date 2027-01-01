@@ -103,7 +103,7 @@ static void runBody(void *arg)
     vTaskDelete(nullptr);
 }
 
-static TaskHandle_t task(const char *name, int priority, Body b)
+[[maybe_unused]] static TaskHandle_t task(const char *name, int priority, Body b)
 {
     TaskHandle_t t = nullptr;
     bodies.emplace_back(new Body(std::move(b)));

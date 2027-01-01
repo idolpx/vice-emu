@@ -77,7 +77,9 @@ int      ml_start(const ml_host_t *host, const ml_config_t *config, char *error,
 uint64_t ml_run_until(uint64_t clk);           /* returns the cycle it next needs to run at */
 void     ml_lines_changed(uint64_t clk, uint8_t lines);  /* the computer changed ATN, or RESET changed */
 void     ml_set_devices_taken(uint64_t taken);
-void     ml_restart(uint64_t clk);             /* drop all pulls and start again, as after power-on */
+/* Drop all pulls and start again, as after power-on, now with this many cycles
+   per second. All else stays as ml_start() was told. */
+void     ml_restart(uint64_t clk, double clock_hz);
 /* Not called if VICE ends in the middle of ml_run_until(): its monitor can stop
    a drive that read_lines() or set_pulls() runs, and quit there. */
 void     ml_stop(void);

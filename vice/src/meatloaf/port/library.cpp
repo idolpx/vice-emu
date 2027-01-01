@@ -66,6 +66,8 @@ void logLine(const std::string &text)
     if (!text.empty()) library.host.log(library.host.ctx, text.c_str());
 }
 
+constexpr char NO_MEMORY[] = "there is not enough memory";
+
 // Returns why it cannot, or null.
 const char *start(uint64_t clk)
 {
@@ -80,7 +82,7 @@ const char *start(uint64_t clk)
         return nullptr;
     } catch (const std::exception &) {
         mlTasksStop();
-        return "there is not enough memory";
+        return NO_MEMORY;
     }
 }
 
@@ -101,10 +103,16 @@ EXPORT int ml_start(const ml_host_t *host, const ml_config_t *config, char *erro
     if (why && error_size) snprintf(error, error_size, "%s", why);
     library.started = !why;
     if (why) return 1;
-    logLine(shellStart(config->console_log));
-    // Last: who can connect can send a command.
-    if (config->tcp_port >= 0) logLine(tcpConsoleOpen(config->tcp_port, config->remote_access != 0));
-    return 0;
+    try {
+        logLine(shellStart(config->console_log));
+        // Last: who can connect can send a command.
+        if (config->tcp_port >= 0) logLine(tcpConsoleOpen(config->tcp_port, config->remote_access != 0));
+        return 0;
+    } catch (const std::exception &) {
+        ml_stop();
+        if (error_size) snprintf(error, error_size, "%s", NO_MEMORY);
+        return 1;
+    }
 }
 
 EXPORT uint64_t ml_run_until(uint64_t clk)
@@ -124,11 +132,14 @@ EXPORT void ml_set_devices_taken(uint64_t taken)
     mlDevicesSetTaken(taken);
 }
 
-EXPORT void ml_restart(uint64_t clk)
+EXPORT void ml_restart(uint64_t clk, double clock_hz)
 {
     if (!library.started) return;
+    library.hz = clock_hz;
     if (const char *why = start(clk)) {
-        logLine(std::string("Meatloaf did not start again: ") + why);
+        char text[100];
+        snprintf(text, sizeof text, "Meatloaf did not start again: %s", why);
+        library.host.log(library.host.ctx, text);
     }
 }
 
