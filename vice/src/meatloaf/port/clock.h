@@ -56,6 +56,7 @@ void     mlAttachAtn(void (*handler)(void *), void *arg, bool falling);
 
 // While on, Meatloaf asks to run in every cycle of the computer, for protocols
 // whose lines must be seen to the cycle. Turning it on ends the current run.
+// It counts: it is off when every true has had its false.
 void     mlPrecise(bool on);
 
 // For library.cpp: the computer changed ATN or RESET at this time. lines is

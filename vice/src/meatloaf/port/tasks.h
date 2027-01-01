@@ -42,7 +42,8 @@
 // Starts the clock at a cycle of the computer, with no tasks. The host is
 // copied. Its read_lines and set_pulls are called on the caller's own stack,
 // its log also from the watchdog's thread. Stops first if it was started.
-// False: there was no memory, and nothing is started.
+// False: there was no memory, and nothing is started; or it was called from
+// within mlTasksRunUntilNs(), and then the earlier start goes on.
 bool mlTasksStart(const ml_host_t *host, uint64_t startCycle, double hz);
 
 // Runs the tasks up to and including this time, and returns when one next

@@ -1,7 +1,8 @@
-# The Meatloaf library for VICE. Until library.cpp is there this builds its
-# clock and tasks, and their tests:
+# The Meatloaf library for VICE, and the tests of its clock and tasks:
+#   git submodule update --init vice/src/meatloaf/firmware
 #   cmake -S vice/src/meatloaf -B /tmp/build-ml && cmake --build /tmp/build-ml
 #   ctest --test-dir /tmp/build-ml
+# Without the firmware only the clock and tasks are built.
 # With -DMEATLOAF_SANITIZE=address,undefined memory errors are found too.
 
 cmake_minimum_required(VERSION 3.16)
@@ -41,6 +42,44 @@ if(MSVC)
 else()
     set(ML_STD_MUTEX "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/port/include/ml_std_mutex.h")
 endif()
+
+# ---- the library ----
+
+set(FIRMWARE ${CMAKE_CURRENT_SOURCE_DIR}/firmware)
+if(EXISTS ${FIRMWARE}/lib/bus/iec/IECBusHandler.cpp)
+    # iec.cpp joins the bus to the devices of a board. devices.cpp does that here.
+    file(GLOB BUS_SOURCES CONFIGURE_DEPENDS
+         ${FIRMWARE}/lib/bus/iec/*.cpp ${FIRMWARE}/lib/bus/iec/protocol/*.cpp)
+    list(REMOVE_ITEM BUS_SOURCES ${FIRMWARE}/lib/bus/iec/iec.cpp)
+
+    add_library(meatloaf_firmware STATIC ${BUS_SOURCES})
+    target_compile_definitions(meatloaf_firmware PUBLIC MEATLOAF_VICE ESP_PLATFORM EXTRA_FASTLOADERS)
+    target_compile_options(meatloaf_firmware PUBLIC "${ML_STD_MUTEX}")
+    target_include_directories(meatloaf_firmware SYSTEM PUBLIC ${FIRMWARE}/lib/bus ${FIRMWARE}/lib/bus/iec)
+    target_link_libraries(meatloaf_firmware PUBLIC meatloaf_port)
+    target_compile_options(meatloaf_firmware PRIVATE $<IF:$<BOOL:${MSVC}>,/w,-w>)
+
+    add_library(meatloaf SHARED port/library.cpp port/devices.cpp)
+    target_link_libraries(meatloaf PRIVATE meatloaf_firmware)
+    if(NOT MSVC)
+        target_compile_options(meatloaf PRIVATE -Wall -Wextra)
+    endif()
+    # Only the ml_* functions may be seen: VICE has names of its own.
+    if(APPLE)
+        target_link_options(meatloaf PRIVATE "LINKER:-exported_symbol,_ml_*")
+    elseif(UNIX)
+        target_link_options(meatloaf PRIVATE
+            "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/port/library.map")
+        if(NOT MEATLOAF_SANITIZE)   # Clang leaves the sanitizer to the program
+            target_link_options(meatloaf PRIVATE "LINKER:--no-undefined")
+        endif()
+        set_target_properties(meatloaf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/port/library.map)
+    endif()
+else()
+    message(STATUS "No firmware (git submodule update --init): the library is not built")
+endif()
+
+# ---- tests ----
 
 include(CTest)
 if(BUILD_TESTING)

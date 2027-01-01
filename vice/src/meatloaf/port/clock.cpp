@@ -93,7 +93,8 @@ uint32_t mlCycleCount()
 
 void mlPrecise(bool on)
 {
-    ml.precise = on;
+    if (on) ++ml.precise;
+    else if (ml.precise) --ml.precise;
     if (on && ml.onTask) mlWaitUntilNs(ml.runEnd);
 }
 

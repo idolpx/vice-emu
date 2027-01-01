@@ -528,7 +528,8 @@ void mlTasksStop()
     ml.core = nullptr;
     ml.cur = nullptr;
     ml.host = ml_host_t();
-    ml.running = ml.stopping = ml.precise = false;
+    ml.running = ml.stopping = false;
+    ml.precise = 0;
     ml.atnPending = ml.atnLow = false;
     ml.atnHandler = nullptr;
     ml.inHandler = false;

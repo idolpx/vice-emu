@@ -4,11 +4,15 @@ They run `x64sc` without a display or sound and drive it through its binary
 monitor. Python 3 (standard library only) and Linux.
 
     sudo apt install build-essential autoconf automake pkg-config flex byacc \
-        dos2unix xa65 texinfo rsync git cc65
+        dos2unix xa65 texinfo rsync git cc65 cmake
     vice/src/meatloaf/tests/build-vice.sh /tmp/build-vice
+    git submodule update --init vice/src/meatloaf/firmware
+    cmake -S vice/src/meatloaf -B /tmp/build-ml && cmake --build /tmp/build-ml
     python3 -m unittest discover -s vice/src/meatloaf/tests
 
-Another build folder: set `VICE_BUILD` to it for the tests. After an edit run
+Another build folder: set `VICE_BUILD` (VICE) or `MEATLOAF_BUILD` (the library)
+to it for the tests. `test_devices.py` runs `x64sc`; with `MEATLOAF_EXE=x64` it
+runs `x64`. After an edit run
 `build-vice.sh` again; it compiles only what changed (seconds). It builds from a
 copy of the source in the build folder, so the repository stays clean. The
 build leaves out `x128` and the other machines; name them after the folder to
@@ -23,9 +27,11 @@ folder after a change to `configure` options.
 | `test_vice.py` | `vice.py` itself: snapshots, resets, settings, traces, `x64` |
 | `test_loader.py` | switching Meatloaf on and off, and its settings |
 | `test_bus.py` | Meatloaf on the serial bus: its lines and those of the drives and the C64, SRQ, resets, snapshots, switching off in the middle, also of a drive's run, and VICE's own drives beside it |
+| `test_devices.py` | the real library: a C64 finds, loads from and resets its devices, beside a 1541 |
 | `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
 | `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |
+| `c64/finddev.s` | the C64 program that looks for the devices 4 to 30 |
 | `baseline/` | recordings of the bus of unchanged VICE |
 | `native/` | tests of the library's own code, without VICE: see `../CMakeLists.txt` |
 
@@ -52,6 +58,9 @@ Its cycles count from the switching on and never go back, also not when a reset
 sets VICE's own clock to 6. `test_each_drive_type_answers_atn` skips the 2000,
 4000 and CMD HD: VICE comes without their ROMs. Put them in `vice/data/DRIVES`
 to test them too.
+
+In `test_devices.py` the variable `ML_TEST_SRQ` makes the library send these
+characters on SRQ, one second after the first ATN.
 
 With `-drive8idle 1` VICE's monitor cannot run a number of instructions, with or
 without Meatloaf, so `run()` never returns. Use `run_freely()` there.

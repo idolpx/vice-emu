@@ -59,7 +59,7 @@ struct MlState {
     bool onTask;                    // the code that runs now is a task's
     bool running;                   // within mlTasksRunUntilNs()
     bool stopping;
-    bool precise;
+    unsigned precise;               // how many want every cycle
 
     bool interrupts;
     bool inHandler;

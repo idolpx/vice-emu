@@ -331,6 +331,33 @@ TEST(precise_runs_every_cycle)
     }
 }
 
+/* As when IECBusHandler::sendSRQ() pulses while another task sends a byte. */
+TEST(precise_counts)
+{
+    Meatloaf m(PAL);
+    bool ended = false;
+    task("a", 1, [&] {
+        mlPrecise(true);
+        mlWaitUntilNs(20000000);
+        mlPrecise(false);
+        ended = true;
+        vTaskDelay(100);
+    });
+    task("b", 2, [&] {
+        vTaskDelay(1);              /* "a" begins */
+        mlPrecise(true);
+        mlWaitUntilNs(mlNowNs() + 100000);
+        mlPrecise(false);
+        vTaskDelay(100);
+    });
+    uint64_t c = 0, next = mlTasksRunUntilNs(mlCycleToNs(c));
+    while (!ended && next <= mlCycleToNs(c + 1)) {
+        next = mlTasksRunUntilNs(mlCycleToNs(++c));
+    }
+    CHECK(ended);
+    CHECK(next > mlCycleToNs(c + 1));
+}
+
 /* ---- tasks ---- */
 
 TEST(higher_priority_first)
