@@ -252,7 +252,12 @@ class Vice:
 
     @property
     def monitor_log(self):
-        """What the monitor printed: traces, and answers to monitor_script."""
+        """What the monitor printed: traces, and answers to monitor_script.
+        While the machine runs freely, the last few KB may be missing."""
+        if self.stopped:
+            # VICE keeps the end in a buffer. Setting the name closes the
+            # file, which writes that out, and opens it again to append.
+            self.set_resource("MonitorLogFileName", self._path("monitor.log"))
         return self._read("monitor.log")
 
     def _error(self, text):
@@ -538,7 +543,10 @@ class Vice:
         self._ask(DUMP, b"\0\1" + _counted(os.path.abspath(path)))
 
     def load_snapshot(self, path):
+        """Goes back (or on) to a saved state, and one instruction further:
+        until then cycles() would tell the time from before the load."""
         self._ask(UNDUMP, _counted(os.path.abspath(path)))
+        self.step()
 
 
 def _counted(text):
