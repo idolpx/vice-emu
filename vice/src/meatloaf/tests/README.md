@@ -27,6 +27,7 @@ folder after a change to `configure` options.
 | `load.s` | the C64 program for the bus recordings |
 | `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |
 | `baseline/` | recordings of the bus of unchanged VICE |
+| `native/` | tests of the library's own code, without VICE: see `../CMakeLists.txt` |
 
 ## Writing a test
 
