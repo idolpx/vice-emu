@@ -22,8 +22,10 @@ folder after a change to `configure` options.
 | `test_off.py` | VICE starts, and the serial bus with Meatloaf off |
 | `test_vice.py` | `vice.py` itself: snapshots, resets, settings, traces, `x64` |
 | `test_loader.py` | switching Meatloaf on and off, and its settings |
+| `test_bus.py` | Meatloaf on the serial bus: its lines and those of the drives and the C64, SRQ, resets, snapshots, switching off in the middle, and VICE's own drives beside it |
 | `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
+| `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |
 | `baseline/` | recordings of the bus of unchanged VICE |
 
 ## Writing a test
@@ -37,6 +39,21 @@ cycles, so a test gives the same result on every run and on a busy PC. For
 that, `vice.py` also turns off VICE's random start of RAM, its random delays and
 the wobble of the drives. Options given to `Vice` win over these. When VICE
 fails, the error shows the end of its log.
+
+In `test_bus.py` the library is `fakelib.c`. The script says at which cycle it
+pulls or reads lines; the log of VICE has what it read and what VICE told it:
+
+    with self.vice(["3000000 pull ATN CLK", "3000200 read"]) as v:
+        v.run(3_010_000 - v.cycles())
+        self.assertEqual(["ATN CLK DATA"], reads(v.log))
+
+Its cycles count from the switching on and never go back, also not when a reset
+sets VICE's own clock to 6. `test_each_drive_type_answers_atn` skips the 2000,
+4000 and CMD HD: VICE comes without their ROMs. Put them in `vice/data/DRIVES`
+to test them too.
+
+With `-drive8idle 1` VICE's monitor cannot run a number of instructions, with or
+without Meatloaf, so `run()` never returns. Use `run_freely()` there.
 
 ## The bus recordings
 

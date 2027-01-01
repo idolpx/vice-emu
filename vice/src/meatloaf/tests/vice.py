@@ -413,6 +413,18 @@ class Vice:
             self._wait_until_stopped()
             self._answer(PING, request)
 
+    def run_freely(self, condition):
+        """Runs until condition() is true, stopping now and then to look,
+        at whatever cycle that is."""
+        end = time.monotonic() + self.timeout
+        while not condition():
+            if time.monotonic() > end:
+                raise self._error("still not so after %g s. The screen:\n%s"
+                                  % (self.timeout, self.screen()))
+            self.resume()
+            time.sleep(0.05)
+            self.stop()
+
     def reset(self, power=False):
         """Resets the computer (power: off and on again). The screen is
         cleared at once, so that run_until_screen() waits for the new one."""

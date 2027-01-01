@@ -17,8 +17,8 @@ MISSING = "/nowhere/libmeatloaf.so"
 
 
 def switches(log):
-    """Every start, stop and restart of the fake library, in order."""
-    return re.findall(r"fake: (start|stop|restart)$", log, re.M)
+    """Every start and stop of the fake library, in order."""
+    return re.findall(r"fake: (start|stop)$", log, re.M)
 
 
 def settings(log):
@@ -195,7 +195,7 @@ class Settings(WithFake):
             self.assertEqual("(none)", given["console_log"])
             self.assertEqual("-1", given["tcp_port"])
             self.assertEqual("0x40010310", given["devices_on"])
-            self.assertEqual("0x0", given["devices_taken"])
+            self.assertEqual("0x100", given["devices_taken"])
             self.assertEqual("985248", given["clock_hz"])
 
     def test_given(self):

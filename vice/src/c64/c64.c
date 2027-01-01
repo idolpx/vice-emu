@@ -1259,7 +1259,7 @@ int machine_specific_init(void)
 
     machine_drive_stub();
 
-    meatloaf_init();
+    meatloaf_init(machine_context.cia1);
 
     DBG(("machine_specific_init (done)"));
 
@@ -1273,6 +1273,12 @@ void machine_specific_reset(void)
 {
     int iecreset = 1;
     resources_get_int("IECReset", &iecreset);
+
+    /* before anything uses the serial bus */
+    meatloaf_clock_jump(maincpu_clk);
+    if (meatloaf_reset()) {
+        iecreset = 1;
+    }
 
     /* Resync the drives' last_clk value if we only reset the computer */
     if (!(reset_poweron || iecreset)) {
@@ -1462,6 +1468,8 @@ void machine_change_timing(int timeval, int powerfreq, int border_mode)
     fmopl_set_machine_parameter(machine_timing.cycles_per_sec);
 
     rsuser_change_timing(machine_timing.cycles_per_sec);
+
+    meatloaf_clock_rate_changed();
 
     machine_trigger_reset(MACHINE_RESET_MODE_POWER_CYCLE);
 }

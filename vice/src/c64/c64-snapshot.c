@@ -44,6 +44,7 @@
 #include "log.h"
 #include "machine.h"
 #include "maincpu.h"
+#include "iecbus/meatloaf-bridge.h"
 #include "sid-snapshot.h"
 #include "snapshot.h"
 #include "sound.h"
@@ -120,6 +121,8 @@ int c64_snapshot_read(const char *name, int event_mode)
 
     joyport_clear_devices();
 
+    meatloaf_snapshot_start();
+
     /* the memory hacks must come before C64MEM and the cartridges, reading
        them reinitializes the memory configuration */
     if (maincpu_snapshot_read_module(s) < 0
@@ -143,6 +146,9 @@ int c64_snapshot_read(const char *name, int event_mode)
 
     snapshot_close(s);
 
+    meatloaf_clock_jump(maincpu_clk);
+    meatloaf_restart();
+
     sound_snapshot_finish();
 
     return 0;
@@ -151,6 +157,9 @@ fail:
     if (s != NULL) {
         snapshot_close(s);
     }
+
+    meatloaf_clock_jump(maincpu_clk);
+    meatloaf_restart();
 
     machine_trigger_reset(MACHINE_RESET_MODE_RESET_CPU);
 

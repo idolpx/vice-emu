@@ -14,6 +14,7 @@
        fake: <name> = <value>  every setting, at the start
        fake: 1000 read ATN CLK
        fake: 1000 say hello
+       fake: 1000 told ATN CLK the lines VICE gave to ml_lines_changed()
 
    Built with -DFAKE_VERSION=n it claims another version of the interface, with
    -DFAKE_WITHOUT_RESTART it lacks ml_restart(). */
@@ -82,7 +83,7 @@ static int parse_lines(char *text, uint8_t *lines)
     return 1;
 }
 
-static void log_lines(uint64_t cycle, uint8_t lines)
+static void log_lines(uint64_t cycle, const char *what, uint8_t lines)
 {
     char text[40] = "";
     size_t i;
@@ -93,7 +94,7 @@ static void log_lines(uint64_t cycle, uint8_t lines)
             strcat(text, line_names[i]);
         }
     }
-    say("fake: %" PRIu64 " read%s", cycle, lines ? text : " -");
+    say("fake: %" PRIu64 " %s%s", cycle, what, lines ? text : " -");
 }
 
 static int parse_action(char *line, action_t *action)
@@ -190,7 +191,7 @@ uint64_t ml_run_until(uint64_t clk)
                 host.set_pulls(host.ctx, at, action->lines);
                 break;
             case READ:
-                log_lines(action->cycle, host.read_lines(host.ctx, at));
+                log_lines(action->cycle, "read", host.read_lines(host.ctx, at));
                 break;
             case SAY:
                 say("fake: %" PRIu64 " say %s", action->cycle, action->text);
@@ -203,8 +204,7 @@ uint64_t ml_run_until(uint64_t clk)
 
 void ml_lines_changed(uint64_t clk, uint8_t lines)
 {
-    (void)clk;
-    (void)lines;
+    log_lines(clk - start_clk, "told", lines);
 }
 
 void ml_set_devices_taken(uint64_t taken)

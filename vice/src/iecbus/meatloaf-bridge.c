@@ -26,12 +26,20 @@
 
 #include "vice.h"
 
+#include <errno.h>
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
+#include "alarm.h"
 #include "archdep.h"
+#include "cia.h"
 #include "cmdline.h"
+#include "drive.h"
 #include "dynlib.h"
+#include "iecbus.h"
 #include "lib.h"
 #include "log.h"
 #include "machine.h"
@@ -39,6 +47,7 @@
 #include "meatloaf-bridge.h"
 #include "ml_vice_api.h"
 #include "resources.h"
+#include "serial.h"
 #include "util.h"
 
 #if defined(WINDOWS_COMPILE)
@@ -75,6 +84,9 @@ static struct {
 /* NULL while Meatloaf is off. */
 static void *library = NULL;
 
+/* What Meatloaf pulls, ML_LINE_*. */
+static uint8_t meatloaf_holds = 0;
+
 /* Until the machine is ready, switching on is only remembered. */
 static int machine_ready = 0;
 
@@ -98,16 +110,121 @@ static int tcp_port = -1;
 
 /* ------------------------------------------------------------------------- */
 
-/* What the library calls. It is not on the bus yet: it sees every line high,
-   and its pulls go nowhere. */
+/* Time. VICE's clock starts again at 6 with every reset and goes anywhere with
+   a snapshot. Meatloaf's goes on: it is VICE's plus an offset, which changes
+   when VICE's jumps. */
+
+/* Meatloaf must not fall further behind than this, in cycles. */
+#define RUN_AT_LEAST_EVERY 1000
+
+/* How long a reset of the computer holds the RESET line, in cycles. */
+#define RESET_PULSE 20000
+
+static uint64_t clock_offset = 0;
+/* On Meatloaf's clock: how far it was run, and the end of the run that is going
+   on (the same between runs). */
+static uint64_t run_from = 0, run_end = 0;
+
+/* More than 0 while a function of the library runs. */
+static int library_runs = 0;
+static int reentry_logged = 0;
+
+static struct cia_context_s *srq_cia = NULL;
+static alarm_t *run_alarm = NULL;
+static alarm_t *srq_alarm = NULL;
+static alarm_t *reset_alarm = NULL;
+
+/* VICE's own reset holds the line until this cycle of Meatloaf's clock. */
+static int reset_held = 0;
+static uint64_t reset_end;
+/* The next reset of the computer is the one that Meatloaf asked for. */
+static int reset_is_meatloafs = 0;
+
+static FILE *line_file = NULL;
+static unsigned int logged_lines;
+
+static uint8_t lines_now(void)
+{
+    return iecbus_lines() | (reset_held ? ML_LINE_RESET : 0);
+}
+
+/* MeatloafLineLog. A change that a drive made is seen, and logged, when
+   Meatloaf or the computer next uses the bus. */
+static void log_lines(uint64_t clk)
+{
+    unsigned int lines, state;
+
+    if (line_file == NULL) {
+        return;
+    }
+    lines = lines_now();
+    state = lines | (unsigned int)meatloaf_holds << 8;
+    if (state == logged_lines) {
+        return;
+    }
+    logged_lines = state;
+    fprintf(line_file, "%" PRIu64 " A%d C%d D%d S%d R%d m%02x\n", clk,
+            !(lines & ML_LINE_ATN), !(lines & ML_LINE_CLK),
+            !(lines & ML_LINE_DATA), !(lines & ML_LINE_SRQ),
+            !(lines & ML_LINE_RESET), (unsigned int)meatloaf_holds);
+    fflush(line_file);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* What the library calls. */
+
+/* The library may only speak of the cycles it is being run for. Anything else
+   would send the drives ahead of the computer, or to a cycle before a reset. */
+static uint64_t within_run(uint64_t clk)
+{
+    return clk < run_from ? run_from : clk > run_end ? run_end : clk;
+}
+
+/* VICE's own devices up to this cycle of Meatloaf's clock */
+static void run_devices(uint64_t clk)
+{
+    drive_run_to(clk - clock_offset);
+    serial_iec_device_exec(clk - clock_offset);
+}
 
 static uint8_t host_read_lines(void *ctx, uint64_t clk)
 {
-    return 0;
+    clk = within_run(clk);
+    run_devices(clk);
+    log_lines(clk);
+    return lines_now();
+}
+
+static void srq_falls(CLOCK offset, void *data)
+{
+    alarm_unset(srq_alarm);
+    ciacore_set_flag(srq_cia);
 }
 
 static void host_set_pulls(void *ctx, uint64_t clk, uint8_t pulls)
 {
+    uint8_t new_pulls = pulls & ~meatloaf_holds;
+
+    clk = within_run(clk);
+    run_devices(clk);
+    meatloaf_holds = pulls;
+    iecbus_meatloaf_pulls(pulls);
+
+    if (new_pulls & ML_LINE_SRQ) {
+        /* The computer writes to the bus one cycle after maincpu_clk, and
+           Meatloaf is run that far. */
+        if (clk - clock_offset > maincpu_clk) {
+            alarm_set(srq_alarm, clk - clock_offset);
+        } else {
+            srq_falls(0, NULL);
+        }
+    }
+    if (new_pulls & ML_LINE_RESET) {
+        reset_is_meatloafs = 1;
+        machine_trigger_reset(MACHINE_RESET_MODE_RESET_CPU);
+    }
+    log_lines(clk);
 }
 
 static void host_log(void *ctx, const char *text)
@@ -116,6 +233,152 @@ static void host_log(void *ctx, const char *text)
 }
 
 static const ml_host_t host = { NULL, host_read_lines, host_set_pulls, host_log };
+
+/* ------------------------------------------------------------------------- */
+
+/* Running the library. */
+
+static void run_next_at(uint64_t clk)
+{
+    alarm_set(run_alarm, clk - clock_offset);
+}
+
+/* Everything that runs VICE's drives comes here first, so that Meatloaf is
+   never behind them. Meatloaf runs the drives itself, with drive_run_to(),
+   which does not come here. So this is not called again from the library; if it
+   ever were, going on would run the library inside itself. */
+void meatloaf_run_to(CLOCK clk)
+{
+    uint64_t next;
+
+    if (library == NULL) {
+        return;
+    }
+    if (library_runs) {
+        if (!reentry_logged) {
+            log_warning(meatloaf_log, "re-entered at cycle %" PRIu64, run_end);
+            reentry_logged = 1;
+        }
+        return;
+    }
+    if (clk + clock_offset <= run_from) {
+        return;
+    }
+    run_end = clk + clock_offset;
+    library_runs++;
+    next = api.ml_run_until(run_end);
+    library_runs--;
+    run_from = run_end;
+    log_lines(run_end);
+
+    if (next <= run_end) {
+        next = run_end + 1;
+    } else if (next - run_end > RUN_AT_LEAST_EVERY) {
+        next = run_end + RUN_AT_LEAST_EVERY;
+    }
+    run_next_at(next);
+}
+
+static void run_alarm_callback(CLOCK offset, void *data)
+{
+    /* It must move, or VICE calls it for ever. */
+    alarm_set(run_alarm, maincpu_clk + RUN_AT_LEAST_EVERY);
+    meatloaf_run_to(maincpu_clk);
+}
+
+/* The computer changed ATN, or RESET changed. What Meatloaf said of when it
+   must run next no longer holds. */
+static void tell_lines(void)
+{
+    log_lines(run_end);
+    library_runs++;
+    api.ml_lines_changed(run_end, lines_now());
+    library_runs--;
+    run_next_at(run_end + 1);
+}
+
+static void computer_wrote(CLOCK clk, int atn)
+{
+    if (atn) {
+        tell_lines();
+    } else {
+        log_lines(run_end);
+    }
+}
+
+/* VICE's clock is now new_clk, wherever it was. */
+void meatloaf_clock_jump(CLOCK new_clk)
+{
+    if (library == NULL) {
+        return;
+    }
+    run_from = ++run_end;
+    clock_offset = run_end - new_clk;
+    alarm_unset(srq_alarm);
+    run_next_at(run_end + 1);
+    if (reset_held) {
+        alarm_set(reset_alarm, reset_end - clock_offset);
+    }
+}
+
+/* Meatloaf's pulls end here whatever the library does. */
+static void drop_pulls(void)
+{
+    meatloaf_holds = 0;
+    iecbus_meatloaf_pulls(0);
+}
+
+static void end_reset_pulse(CLOCK offset, void *data)
+{
+    alarm_unset(reset_alarm);
+    meatloaf_run_to(maincpu_clk);
+    reset_held = 0;
+    tell_lines();
+}
+
+void meatloaf_snapshot_start(void)
+{
+    if (library != NULL) {
+        drop_pulls();
+    }
+}
+
+static void restart_library(void)
+{
+    library_runs++;
+    api.ml_restart(run_end);
+    library_runs--;
+    drop_pulls();
+    reset_is_meatloafs = 0;
+    log_lines(run_end);
+}
+
+void meatloaf_restart(void)
+{
+    if (library != NULL) {
+        restart_library();
+        if (reset_held) {
+            end_reset_pulse(0, NULL);
+        }
+    }
+}
+
+int meatloaf_reset(void)
+{
+    if (library == NULL) {
+        return 0;
+    }
+    if (reset_is_meatloafs) {
+        reset_is_meatloafs = 0;
+        return 1;
+    }
+    restart_library();
+    reset_held = 1;
+    reset_end = run_end + RESET_PULSE;
+    alarm_set(reset_alarm, reset_end - clock_offset);
+    tell_lines();
+    return 0;
+}
 
 /* ------------------------------------------------------------------------- */
 
@@ -213,6 +476,9 @@ static int look_up_functions(void *handle)
     return 0;
 }
 
+/* The cycles per second the library was started with. */
+static long library_rate;
+
 static int start_library(void)
 {
     char error[256] = "";
@@ -230,16 +496,19 @@ static int start_library(void)
         goto done;
     }
 
-    config.start_clk = maincpu_clk;
-    config.clock_hz = (double)machine_get_cycles_per_second();
+    config.start_clk = run_end;
+    library_rate = machine_get_cycles_per_second();
+    config.clock_hz = (double)library_rate;
     config.flash_dir = flash_path;
     config.sd_dir = sd_path;
     config.console_log = console_path;
     config.tcp_port = tcp_port;
     config.devices_on = devices_mask;
-    config.devices_taken = 0;
+    config.devices_taken = iecbus_numbers_in_use();
 
+    library_runs++;
     result = api.ml_start(&host, &config, error, sizeof error);
+    library_runs--;
     if (result != 0) {
         log_error(LOG_DEFAULT, "Meatloaf: cannot start: %s", error);
     }
@@ -249,6 +518,53 @@ done:
     lib_free(sd_path);
     lib_free(console_path);
     return result == 0 ? 0 : -1;
+}
+
+/* Where the library's calls of read_lines() and set_pulls() go, from before
+   ml_start() until after ml_stop(). */
+static void connect_bus(void)
+{
+    clock_offset = 0;
+    run_from = run_end = maincpu_clk;
+    reentry_logged = 0;
+    reset_is_meatloafs = 0;
+    logged_lines = ~0u;
+    iecbus_computer_wrote = computer_wrote;
+    iecbus_meatloaf_enable(1);
+
+    if (*line_log != '\0') {
+        char *path = full_path(line_log);
+
+        if (path != NULL) {
+            line_file = fopen(path, "w");
+            if (line_file == NULL) {
+                log_error(LOG_DEFAULT, "Meatloaf: cannot write %s: %s",
+                          path, strerror(errno));
+            }
+            lib_free(path);
+        }
+    }
+}
+
+static void disconnect_bus(void)
+{
+    /* The release of a line is a change like any other. */
+    run_devices(run_end);
+    drop_pulls();
+    log_lines(run_end);
+
+    drive_before_catch_up = NULL;
+    iecbus_meatloaf_enable(0);
+    iecbus_computer_wrote = NULL;
+    alarm_unset(run_alarm);
+    alarm_unset(srq_alarm);
+    alarm_unset(reset_alarm);
+    reset_held = 0;
+    reset_is_meatloafs = 0;
+    if (line_file != NULL) {
+        fclose(line_file);
+        line_file = NULL;
+    }
 }
 
 /* Says in the log why it fails. */
@@ -267,23 +583,69 @@ static int switch_on(void)
         lib_free(path);
         return -1;
     }
-    if (look_up_functions(handle) < 0 || start_library() < 0) {
+    if (look_up_functions(handle) < 0) {
+        vice_dynlib_close(handle);
+        lib_free(path);
+        return -1;
+    }
+    connect_bus();
+    if (start_library() < 0) {
+        disconnect_bus();
         vice_dynlib_close(handle);
         lib_free(path);
         return -1;
     }
     library = handle;
+    drive_before_catch_up = meatloaf_run_to;
+    run_next_at(run_end + 1);
     log_message(meatloaf_log, "on, from %s", path);
     lib_free(path);
     return 0;
 }
 
-static void switch_off(void)
+/* So that VICE's devices and Meatloaf have seen all up to now. */
+static void stop_library(void)
 {
+    meatloaf_run_to(maincpu_clk);
+    library_runs++;
     api.ml_stop();
+    library_runs--;
+}
+
+/* After ml_stop(), or a start that failed. */
+static void unload(void)
+{
+    disconnect_bus();
     vice_dynlib_close(library);
     library = NULL;
     log_message(meatloaf_log, "off");
+}
+
+static void switch_off(void)
+{
+    stop_library();
+    unload();
+}
+
+void meatloaf_clock_rate_changed(void)
+{
+    long rate = machine_get_cycles_per_second();
+
+    if (library == NULL || rate == library_rate) {
+        return;
+    }
+    stop_library();
+    run_devices(run_end);
+    drop_pulls();
+    if (start_library() < 0) {
+        unload();
+        meatloaf_resource = 0;
+        return;
+    }
+    run_next_at(run_end + 1);
+    log_message(meatloaf_log,
+                "started again: the computer now runs at %ld cycles a second",
+                rate);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -480,9 +842,16 @@ int meatloaf_cmdline_options_init(void)
 
 /* ------------------------------------------------------------------------- */
 
-void meatloaf_init(void)
+void meatloaf_init(struct cia_context_s *cia)
 {
     meatloaf_log = log_open("Meatloaf");
+    srq_cia = cia;
+    run_alarm = alarm_new(maincpu_alarm_context, "Meatloaf",
+                          run_alarm_callback, NULL);
+    srq_alarm = alarm_new(maincpu_alarm_context, "MeatloafSRQ",
+                          srq_falls, NULL);
+    reset_alarm = alarm_new(maincpu_alarm_context, "MeatloafReset",
+                            end_reset_pulse, NULL);
     machine_ready = 1;
 
     /* A missing library must not keep VICE from starting. */

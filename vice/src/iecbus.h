@@ -98,4 +98,24 @@ int iecbus_device_write(unsigned int unit, uint8_t data);
 
 extern void (*iecbus_update_ports)(void);
 
+/* Bit n: a drive, an IEC device, a virtual device or a printer of VICE is on
+   device number n. */
+uint64_t iecbus_numbers_in_use(void);
+
+/* ------------------------------------------------------------------------- */
+
+/* Meatloaf on the bus, for meatloaf-bridge.c only. Lines are ML_LINE_* of
+   ml_vice_api.h. */
+
+/* Use the callbacks that know of Meatloaf, or go back to the usual ones. Off
+   also releases what Meatloaf pulls. */
+void iecbus_meatloaf_enable(int on);
+/* What Meatloaf pulls from now on. Run the drives up to now before. */
+void iecbus_meatloaf_pulls(uint8_t pulls);
+/* The lines that are low now. */
+uint8_t iecbus_lines(void);
+/* Called after each write of the computer while Meatloaf is on. atn: the
+   computer changed its ATN. */
+extern void (*iecbus_computer_wrote)(CLOCK clock, int atn);
+
 #endif

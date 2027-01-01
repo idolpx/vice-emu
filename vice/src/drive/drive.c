@@ -1024,9 +1024,22 @@ int drive_num_leds(unsigned int dnr)
     }
 }
 
+void (*drive_before_catch_up)(CLOCK clk) = NULL;
+
+/* More than 0 while a drive CPU runs. */
+static int drives_running = 0;
+
+static void before_catch_up(CLOCK clk_value)
+{
+    if (drive_before_catch_up != NULL && drives_running == 0) {
+        drive_before_catch_up(clk_value);
+    }
+}
+
 /* run drive cpu for given main clock value */
 void drive_cpu_execute_one(diskunit_context_t *drv, CLOCK clk_value)
 {
+    drives_running++;
     if (drv->type == DRIVE_TYPE_2000 ||
         drv->type == DRIVE_TYPE_4000 ||
         drv->type == DRIVE_TYPE_CMDHD) {
@@ -1034,6 +1047,7 @@ void drive_cpu_execute_one(diskunit_context_t *drv, CLOCK clk_value)
     } else {
         drivecpu_execute(drv, clk_value);
     }
+    drives_running--;
 }
 
 /* With more than one drive enabled, run the drives forward together, one main CPU clock at a
@@ -1097,9 +1111,15 @@ static void drive_cpu_execute_in_step(CLOCK clk_value)
     }
 }
 
+void drive_run_to(CLOCK clk)
+{
+    drive_cpu_execute_in_step(clk);
+}
+
 /* execute the CPU of all (enabled) drives */
 void drive_cpu_execute_all(CLOCK clk_value)
 {
+    before_catch_up(clk_value);
     drive_cpu_execute_in_step(clk_value);
 }
 
@@ -1120,6 +1140,7 @@ void drive_cpu_set_overflow(diskunit_context_t *drv)
 */
 void drive_catch_up_one_hook(diskunit_context_t *unit, CLOCK clk_value)
 {
+    before_catch_up(clk_value);
     if (unit->enable) {
         /* CAUTION: In theory we never need to catch up in "no idle" mode,
                     but if we don't do it a bunch of tests break. */
@@ -1137,6 +1158,7 @@ void drive_catch_up_one_hook(diskunit_context_t *unit, CLOCK clk_value)
 */
 void drive_catch_up_hook(CLOCK clk_value)
 {
+    before_catch_up(clk_value);
     drive_cpu_execute_in_step(clk_value);
 }
 
@@ -1155,6 +1177,10 @@ void drive_cycle_hook(void)
         if (unit->enable && unit->idling_method == DRIVE_IDLE_NO_IDLE) {
             noidle++;
         }
+    }
+    if (noidle > 0) {
+        /* not otherwise: this is after every instruction */
+        before_catch_up(maincpu_clk);
     }
     if (noidle > 1) {
         drive_cpu_execute_in_step(maincpu_clk);
@@ -1183,6 +1209,8 @@ void drive_cycle_hook(void)
 void drive_vsync_hook(void)
 {
     unsigned int dnr;
+
+    before_catch_up(maincpu_clk);
 
     drive_update_ui_status();
 

@@ -138,7 +138,7 @@ static int set_traps_enabled(int val, void *param)
         res = -1;
     }
 
-    machine_bus_status_trapdevices_set(unit, enabled);
+    machine_bus_status_trapdevices_set(unit, traps_enabled_device[unit]);
     return res;
 }
 
