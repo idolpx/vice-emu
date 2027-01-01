@@ -30,6 +30,8 @@ folder after a change to `configure` options.
 | `test_devices.py` | the real library: a C64 finds, loads from and resets its devices, beside a 1541 |
 | `test_console.py` | the real library's console on a TCP port, and its log file |
 | `test_scan.py` | `iec scan` finds VICE's own devices, also around a `LOAD` of the C64, and who answers when VICE takes a number or gives it back |
+| `test_repeat.py` | the same run twice changes the bus lines at the same cycles |
+| `measure_speed.py` | not a test: how fast VICE is with Meatloaf, for the table in `../README.md` |
 | `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
 | `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |

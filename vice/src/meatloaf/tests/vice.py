@@ -359,6 +359,10 @@ class Vice:
         tail = "\n".join(lines[-40:])
         return ViceError("%s\n--- end of the VICE log ---\n%s" % (text, tail))
 
+    @property
+    def pid(self):
+        return self._process.pid
+
     # Meatloaf's console
 
     def console_port(self):

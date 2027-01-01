@@ -81,8 +81,22 @@ if(EXISTS ${FIRMWARE}/lib/bus/iec/IECBusHandler.cpp)
     if(NOT MSVC)
         target_compile_options(meatloaf PRIVATE -Wall -Wextra)
     endif()
+    # VICE looks for libmeatloaf with every compiler.
+    set_target_properties(meatloaf PROPERTIES PREFIX lib)
     # Only the ml_* functions may be seen: VICE has names of its own.
-    if(APPLE)
+    if(WIN32)
+        file(STRINGS ml_vice_api.h lines REGEX "^[a-z].* ml_[a-z_]+\\(.*;")
+        set(exports "EXPORTS\n")
+        foreach(line IN LISTS lines)
+            string(REGEX REPLACE ".* (ml_[a-z_]+)\\(.*" "\\1" name "${line}")
+            string(APPEND exports "    ${name}\n")
+        endforeach()
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/meatloaf.def "${exports}")
+        target_sources(meatloaf PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/meatloaf.def)
+        if(MINGW)   # or VICE would need the DLLs of the compiler, too
+            target_link_options(meatloaf PRIVATE -static)
+        endif()
+    elseif(APPLE)
         target_link_options(meatloaf PRIVATE "LINKER:-exported_symbol,_ml_*")
     elseif(UNIX)
         target_link_options(meatloaf PRIVATE

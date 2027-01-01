@@ -1,0 +1,135 @@
+name: Meatloaf Tests
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/meatloaf-tests.yml'
+      - '.gitmodules'
+      - 'vice/src/c64/**'
+      - 'vice/src/drive/**'
+      - 'vice/src/iecbus/**'
+      - 'vice/src/meatloaf/**'
+      - 'vice/src/serial/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/meatloaf-tests.yml'
+      - '.gitmodules'
+      - 'vice/src/c64/**'
+      - 'vice/src/drive/**'
+      - 'vice/src/iecbus/**'
+      - 'vice/src/meatloaf/**'
+      - 'vice/src/serial/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: Meatloaf Tests ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: VICE with Meatloaf (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install autoconf \
+                                  automake \
+                                  build-essential \
+                                  byacc \
+                                  cc65 \
+                                  cmake \
+                                  dos2unix \
+                                  flex \
+                                  git \
+                                  pkg-config \
+                                  rsync \
+                                  texinfo \
+                                  xa65
+
+      - name: Build VICE
+        run: vice/src/meatloaf/tests/build-vice.sh /tmp/build-vice
+
+      - name: Build Library
+        run: |
+          cmake -S vice/src/meatloaf -B /tmp/build-ml
+          cmake --build /tmp/build-ml --parallel
+
+      - name: Test Library
+        run: ctest --test-dir /tmp/build-ml --output-on-failure --no-tests=error
+
+      - name: Test in VICE
+        run: python3 -m unittest discover -v -s vice/src/meatloaf/tests
+
+      - name: Upload Logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs
+          path: |
+            /tmp/build-vice/*.log
+            /tmp/bus-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    name: Library (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep Line Ends
+        shell: bash
+        run: git config --global core.autocrlf input
+
+      - name: Checkout Source
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: Install Dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Build Library
+        run: |
+          cmake -G Ninja -S vice/src/meatloaf -B build-ml
+          cmake --build build-ml
+          test -f build-ml/libmeatloaf.dll
+
+      - name: Test Library
+        run: ctest --test-dir build-ml --output-on-failure --no-tests=error
+
+  macos:
+    name: Library (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: Build Library
+        run: |
+          cmake -S vice/src/meatloaf -B build-ml
+          cmake --build build-ml --parallel
+          test -f build-ml/libmeatloaf.dylib
+
+      - name: Test Library
+        run: ctest --test-dir build-ml --output-on-failure --no-tests=error
