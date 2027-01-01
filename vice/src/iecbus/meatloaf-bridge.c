@@ -129,6 +129,19 @@ static uint64_t run_from = 0, run_end = 0;
 static int library_runs = 0;
 static int reentry_logged = 0;
 
+/* A drive can stop in the middle of its run: the monitor opens at a checkpoint,
+   or a dialog when its processor jams. Settings can be changed there and
+   snapshots loaded, often with the library on the stack, because it runs the
+   drives. Then the library may not be called, and even less unloaded. What was
+   asked for waits until the main CPU goes on (change_alarm); until then
+   Meatloaf pulls nothing, is not called, and no longer runs the drives. */
+static int change_waits = 0;
+/* What make_changes() cannot see: that Meatloaf was switched off, though it may
+   be on again, and that a snapshot was loaded. */
+static int stop_waits = 0;
+static int restart_waits = 0;
+static alarm_t *change_alarm = NULL;
+
 static struct cia_context_s *srq_cia = NULL;
 static alarm_t *run_alarm = NULL;
 static alarm_t *srq_alarm = NULL;
@@ -184,6 +197,9 @@ static uint64_t within_run(uint64_t clk)
 /* VICE's own devices up to this cycle of Meatloaf's clock */
 static void run_devices(uint64_t clk)
 {
+    if (change_waits) {
+        return;
+    }
     drive_run_to(clk - clock_offset);
     serial_iec_device_exec(clk - clock_offset);
 }
@@ -204,10 +220,15 @@ static void srq_falls(CLOCK offset, void *data)
 
 static void host_set_pulls(void *ctx, uint64_t clk, uint8_t pulls)
 {
-    uint8_t new_pulls = pulls & ~meatloaf_holds;
+    uint8_t new_pulls;
 
     clk = within_run(clk);
     run_devices(clk);
+    if (change_waits) {
+        /* It may have begun in run_devices(). */
+        return;
+    }
+    new_pulls = pulls & ~meatloaf_holds;
     meatloaf_holds = pulls;
     iecbus_meatloaf_pulls(pulls);
 
@@ -245,13 +266,15 @@ static void run_next_at(uint64_t clk)
 
 /* Everything that runs VICE's drives comes here first, so that Meatloaf is
    never behind them. Meatloaf runs the drives itself, with drive_run_to(),
-   which does not come here. So this is not called again from the library; if it
-   ever were, going on would run the library inside itself. */
+   which does not come here, and neither does the monitor when it has stopped a
+   drive in the middle of that (see drive_before_catch_up). So this is not
+   called again from the library; if it ever were, going on would run the
+   library inside itself. */
 void meatloaf_run_to(CLOCK clk)
 {
     uint64_t next;
 
-    if (library == NULL) {
+    if (library == NULL || change_waits) {
         return;
     }
     if (library_runs) {
@@ -271,6 +294,9 @@ void meatloaf_run_to(CLOCK clk)
     run_from = run_end;
     log_lines(run_end);
 
+    if (change_waits) {
+        return;
+    }
     if (next <= run_end) {
         next = run_end + 1;
     } else if (next - run_end > RUN_AT_LEAST_EVERY) {
@@ -291,6 +317,9 @@ static void run_alarm_callback(CLOCK offset, void *data)
 static void tell_lines(void)
 {
     log_lines(run_end);
+    if (change_waits) {
+        return;
+    }
     library_runs++;
     api.ml_lines_changed(run_end, lines_now());
     library_runs--;
@@ -309,6 +338,9 @@ static void computer_wrote(CLOCK clk, int atn)
 /* VICE's clock is now new_clk, wherever it was. */
 void meatloaf_clock_jump(CLOCK new_clk)
 {
+    if (change_waits) {
+        alarm_set(change_alarm, new_clk);
+    }
     if (library == NULL) {
         return;
     }
@@ -336,6 +368,21 @@ static void end_reset_pulse(CLOCK offset, void *data)
     tell_lines();
 }
 
+/* Whether a change must wait, see change_waits. */
+static int must_wait(void)
+{
+    return library_runs || drive_cpu_running();
+}
+
+static void change_later(void)
+{
+    change_waits = 1;
+    alarm_set(change_alarm, maincpu_clk);
+    if (library != NULL) {
+        drop_pulls();
+    }
+}
+
 void meatloaf_snapshot_start(void)
 {
     if (library != NULL) {
@@ -355,7 +402,10 @@ static void restart_library(void)
 
 void meatloaf_restart(void)
 {
-    if (library != NULL) {
+    if (library != NULL && must_wait()) {
+        restart_waits = 1;
+        change_later();
+    } else if (library != NULL) {
         restart_library();
         if (reset_held) {
             end_reset_pulse(0, NULL);
@@ -363,8 +413,13 @@ void meatloaf_restart(void)
     }
 }
 
+static void make_changes(void);
+
 int meatloaf_reset(void)
 {
+    if (change_waits) {
+        make_changes();
+    }
     if (library == NULL) {
         return 0;
     }
@@ -631,7 +686,13 @@ void meatloaf_clock_rate_changed(void)
 {
     long rate = machine_get_cycles_per_second();
 
+    /* The reset that follows is for Meatloaf too. */
+    reset_is_meatloafs = 0;
     if (library == NULL || rate == library_rate) {
+        return;
+    }
+    if (must_wait()) {
+        change_later();
         return;
     }
     stop_library();
@@ -648,6 +709,35 @@ void meatloaf_clock_rate_changed(void)
                 rate);
 }
 
+/* What had to wait, on the main CPU and with no drive running. */
+static void make_changes(void)
+{
+    int stop = stop_waits, restart = restart_waits;
+
+    change_waits = stop_waits = restart_waits = 0;
+    alarm_unset(change_alarm);
+
+    if (library != NULL && stop) {
+        switch_off();
+        restart = 0;
+    }
+    if (library == NULL) {
+        if (meatloaf_resource && switch_on() < 0) {
+            meatloaf_resource = 0;
+        }
+        return;
+    }
+    meatloaf_clock_rate_changed();
+    if (restart) {
+        meatloaf_restart();
+    }
+}
+
+static void change_alarm_callback(CLOCK offset, void *data)
+{
+    make_changes();
+}
+
 /* ------------------------------------------------------------------------- */
 
 static void changed(const char *name)
@@ -662,14 +752,20 @@ static int set_meatloaf(int val, void *param)
 {
     val = val ? 1 : 0;
 
-    if (machine_ready && val != (library != NULL)) {
-        if (!val) {
+    if (!machine_ready) {
+        meatloaf_resource = val;
+    } else if (val != meatloaf_resource) {
+        meatloaf_resource = val;
+        if (must_wait() || change_waits) {
+            stop_waits |= !val;
+            change_later();
+        } else if (!val) {
             switch_off();
         } else if (switch_on() < 0) {
+            meatloaf_resource = 0;
             return -1;
         }
     }
-    meatloaf_resource = val;
     return 0;
 }
 
@@ -852,6 +948,8 @@ void meatloaf_init(struct cia_context_s *cia)
                           srq_falls, NULL);
     reset_alarm = alarm_new(maincpu_alarm_context, "MeatloafReset",
                             end_reset_pulse, NULL);
+    change_alarm = alarm_new(maincpu_alarm_context, "MeatloafChange",
+                             change_alarm_callback, NULL);
     machine_ready = 1;
 
     /* A missing library must not keep VICE from starting. */
@@ -864,7 +962,17 @@ void meatloaf_shutdown(void)
 {
     unsigned int i;
 
-    if (library != NULL) {
+    if (library != NULL && library_runs) {
+        /* VICE ends here and does not go back to the library. */
+        log_warning(meatloaf_log, "VICE ends while Meatloaf runs: not stopped");
+        drive_before_catch_up = NULL;
+        if (line_file != NULL) {
+            fclose(line_file);
+            line_file = NULL;
+        }
+    } else if (library != NULL) {
+        /* No drive can be run from inside a drive. */
+        change_waits = drive_cpu_running();
         switch_off();
     }
     machine_ready = 0;

@@ -604,6 +604,17 @@ void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable
     }
 
     calculate_callback_index();
+    if (meatloaf_on) {
+        /* Meatloaf looks at the lines at any time, not only after a write of
+           the computer. What is gone does not pull any more. */
+        for (dev = 0; dev < IECBUS_NUM; dev++) {
+            if (iecbus_device[dev] == IECBUS_DEVICE_NONE) {
+                iecbus.drv_bus[dev] = 0xff;
+                iecbus.drv_data[dev] = 0xff;
+            }
+        }
+        meatloaf_update();
+    }
 }
 
 

@@ -1029,6 +1029,11 @@ void (*drive_before_catch_up)(CLOCK clk) = NULL;
 /* More than 0 while a drive CPU runs. */
 static int drives_running = 0;
 
+int drive_cpu_running(void)
+{
+    return drives_running > 0;
+}
+
 static void before_catch_up(CLOCK clk_value)
 {
     if (drive_before_catch_up != NULL && drives_running == 0) {

@@ -22,7 +22,7 @@ folder after a change to `configure` options.
 | `test_off.py` | VICE starts, and the serial bus with Meatloaf off |
 | `test_vice.py` | `vice.py` itself: snapshots, resets, settings, traces, `x64` |
 | `test_loader.py` | switching Meatloaf on and off, and its settings |
-| `test_bus.py` | Meatloaf on the serial bus: its lines and those of the drives and the C64, SRQ, resets, snapshots, switching off in the middle, and VICE's own drives beside it |
+| `test_bus.py` | Meatloaf on the serial bus: its lines and those of the drives and the C64, SRQ, resets, snapshots, switching off in the middle, also of a drive's run, and VICE's own drives beside it |
 | `fakelib.c` | a library that plays a script in place of Meatloaf; its comment tells how |
 | `load.s` | the C64 program for the bus recordings |
 | `c64/srqcount.s` | the C64 program that notes the cycle of every SRQ edge |
@@ -54,6 +54,12 @@ to test them too.
 
 With `-drive8idle 1` VICE's monitor cannot run a number of instructions, with or
 without Meatloaf, so `run()` never returns. Use `run_freely()` there.
+
+`stop_in_drive()` stops in the middle of a drive's run, where the library is
+often on the stack. Each monitor command then runs that drive once more, with or
+without Meatloaf, which leaves it ahead of the computer: `LOAD` fails until the
+next reset. `fakelib.c` says "... while it runs" when VICE calls it there, which
+it must never do.
 
 ## The bus recordings
 

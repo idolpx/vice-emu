@@ -16,6 +16,9 @@
        fake: 1000 say hello
        fake: 1000 told ATN CLK the lines VICE gave to ml_lines_changed()
 
+       fake: ml_stop while it runs     VICE called ml_stop() from inside
+                               ml_run_until(), which it must not
+
    Built with -DFAKE_VERSION=n it claims another version of the interface, with
    -DFAKE_WITHOUT_RESTART it lacks ml_restart(). */
 
@@ -47,6 +50,7 @@ static ml_host_t host;
 static uint64_t start_clk;
 static action_t actions[MAX_ACTIONS];
 static int action_count, next_action;
+static int running;
 
 static void say(const char *format, ...)
 {
@@ -57,6 +61,14 @@ static void say(const char *format, ...)
     vsnprintf(text, sizeof text, format, args);
     va_end(args);
     host.log(host.ctx, text);
+}
+
+/* VICE may not call anything else from inside what ml_run_until() calls. */
+static void check_not_running(const char *function)
+{
+    if (running) {
+        say("fake: %s while it runs", function);
+    }
 }
 
 /* "ATN CLK" to bits. Returns 0 if a name is wrong. */
@@ -180,6 +192,8 @@ int ml_start(const ml_host_t *new_host, const ml_config_t *config, char *error, 
 
 uint64_t ml_run_until(uint64_t clk)
 {
+    check_not_running("ml_run_until");
+    running++;
     while (next_action < action_count
            && start_clk + actions[next_action].cycle <= clk) {
         /* Counted first: the host may call back in. */
@@ -198,12 +212,14 @@ uint64_t ml_run_until(uint64_t clk)
                 break;
         }
     }
+    running--;
     return next_action < action_count
            ? start_clk + actions[next_action].cycle : UINT64_MAX;
 }
 
 void ml_lines_changed(uint64_t clk, uint8_t lines)
 {
+    check_not_running("ml_lines_changed");
     log_lines(clk - start_clk, "told", lines);
 }
 
@@ -216,6 +232,7 @@ void ml_set_devices_taken(uint64_t taken)
 /* The script goes on where it was: its cycles count from ml_start(). */
 void ml_restart(uint64_t clk)
 {
+    check_not_running("ml_restart");
     say("fake: restart");
     host.set_pulls(host.ctx, clk, 0);
 }
@@ -223,5 +240,6 @@ void ml_restart(uint64_t clk)
 
 void ml_stop(void)
 {
+    check_not_running("ml_stop");
     say("fake: stop");
 }

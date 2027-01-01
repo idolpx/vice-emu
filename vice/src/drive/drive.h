@@ -417,6 +417,9 @@ void drive_cpu_execute_all(CLOCK clk_value);
    runs the drives for the machine calls it first, but never while a drive is
    already running. */
 extern void (*drive_before_catch_up)(CLOCK clk);
+/* Nonzero while a drive runs: then the monitor or a dialog is open in the
+   middle of it, if anything else of VICE gets to ask. */
+int drive_cpu_running(void);
 /* Run the drives to clk without that call, for the one who was called. */
 void drive_run_to(CLOCK clk);
 void drive_cpu_set_overflow(struct diskunit_context_s *drv);

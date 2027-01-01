@@ -425,6 +425,15 @@ class Vice:
             time.sleep(0.05)
             self.stop()
 
+    def stop_in_drive(self, unit=8):
+        """Runs until the drive's processor is at its next instruction, and
+        stops right there, in the middle of what the computer does. After it
+        use resume() and stop(), or run_freely(), before run() and step()."""
+        checkpoint = self._checkpoint(0, 0xFFFF, EXEC, stop=True,
+                                      memory=unit - 7)
+        self._run(EXIT)
+        self._ask(CHECKPOINT_DELETE, checkpoint)
+
     def reset(self, power=False):
         """Resets the computer (power: off and on again). The screen is
         cleared at once, so that run_until_screen() waits for the new one."""
@@ -443,9 +452,10 @@ class Vice:
         if self._process.returncode:
             raise self._error("VICE did not end well")
 
-    def _checkpoint(self, first, last, operations, stop):
+    def _checkpoint(self, first, last, operations, stop, memory=0):
+        """memory: 0 = the computer's, 1 to 4 = those of drives 8 to 11"""
         body = self._ask(CHECKPOINT_SET, struct.pack(
-            "<HHBBBB", first, last, stop, 1, operations, 0))
+            "<HHBBBBB", first, last, stop, 1, operations, 0, memory))
         return body[:4]
 
     def trace(self, first, last=None, operations=LOAD | STORE):
@@ -577,8 +587,12 @@ class Vice:
     def load_snapshot(self, path):
         """Goes back (or on) to a saved state, and one instruction further:
         until then cycles() would tell the time from before the load."""
-        self._ask(UNDUMP, _counted(os.path.abspath(path)))
+        self.undump(path)
         self.step()
+
+    def undump(self, path):
+        """Only loads the state."""
+        self._ask(UNDUMP, _counted(os.path.abspath(path)))
 
 
 def _counted(text):

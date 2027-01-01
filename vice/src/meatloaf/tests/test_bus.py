@@ -1,5 +1,6 @@
 """Meatloaf's place on the serial bus. fakelib.c plays Meatloaf from a script."""
 
+import contextlib
 import glob
 import os
 import re
@@ -12,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_off import CONTENTS, make_media  # noqa: E402
-from vice import DATA, HERE, Vice, build_fake  # noqa: E402
+from vice import DATA, HERE, RESET, Vice, build_fake  # noqa: E402
 
 READY = 5_000_000
 # When the C64 has long been at READY. The Kernal then holds CLK low.
@@ -40,6 +41,8 @@ def resets(log):
 
 
 class Bus(unittest.TestCase):
+    DISK = ("-drive8type", "1541", "-8")
+
     @classmethod
     def setUpClass(cls):
         temporary = tempfile.TemporaryDirectory()
@@ -216,6 +219,19 @@ class Computer(Bus):
                 [n % 2 == 0 for n in range(len(told))],
                 ["ATN" in lines for lines in told])
 
+    def test_removed_drive_lets_go(self):
+        """Nobody writes to the bus after the drive is gone."""
+        script = ["%d pull ATN" % IDLE, "%d read" % (IDLE + 5000),
+                  "%d pull -" % (IDLE + 6000), "%d read" % (IDLE + 6001),
+                  "%d read" % (IDLE + 9000)]
+        for name, value in (("Drive8Type", 0), ("Drive8TrueEmulation", 0)):
+            with self.subTest(name=name), self.vice(
+                    script, "-drive8type", "1541") as v:
+                v.run(IDLE + 1000 - v.cycles())
+                v.set_resource(name, value)
+                v.run(20_000)
+                self.assertEqual("ATN CLK", reads(v.log)[0])
+
     def test_srq_edges_keep_their_cycle(self):
         script = []
         for start in range(4_000_000, 4_001_800, 200):
@@ -282,8 +298,6 @@ class Computer(Bus):
 
 class Interrupted(Bus):
     """Resets, snapshots and switching off in the middle of something."""
-
-    DISK = ("-drive8type", "1541", "-8")
 
     def test_reset_by_meatloaf(self):
         script = ["%d pull RESET CLK" % IDLE, "%d read" % (IDLE + 10_000),
@@ -432,6 +446,160 @@ class Interrupted(Bus):
             self.assertEqual(1, v.get_resource("Meatloaf"))
             v.run(100_000)
             self.assert_load_works(v)
+
+
+class StoppedInDrive(Bus):
+    """The monitor stops in the middle of a drive's run, where anything can be
+    changed. Here Meatloaf reads the lines all the time, so that it is its own
+    read_lines() that runs the drive: its code must not go away under it."""
+
+    POLL = (["%d pull CLK" % IDLE]
+            + ["%d read" % cycle for cycle in range(IDLE, IDLE + 63_000, 7)]
+            + ["%d pull -" % (IDLE + 63_001)])
+
+    @contextlib.contextmanager
+    def stopped(self, script=POLL, *args):
+        with self.vice(script, "-drive8type", "1541", "-8", self.media["d64"],
+                       *args) as v:
+            v.run(IDLE + 1000 - v.cycles())
+            v.stop_in_drive()
+            self.assertNotIn("stop", self.events(v))
+            yield v
+            self.assertNotIn("while it runs", v.log)
+            self.assertNotIn("re-entered", v.log)
+
+    def events(self, v):
+        return re.findall(r"fake: (start|stop|restart)$", v.log, re.M)[1:]
+
+    def go_on(self, v, cycles=100_000):
+        v.resume()
+        v.stop()
+        v.run(cycles)
+
+    def assert_load_works_after_reset(self, v):
+        """VICE's monitor runs the drive it stopped once more with every
+        command. That leaves the drive ahead of the computer, and LOAD fails
+        until the next reset, without Meatloaf too."""
+        v.reset(power=True)
+        v.run(READY)
+        self.assert_load_works(v)
+
+    def test_off(self):
+        with self.stopped() as v:
+            v.set_resource("Meatloaf", 0)
+            self.assertEqual(0, v.get_resource("Meatloaf"))
+            self.assertEqual(0x80, v.mem(0xDD00, 1, "io")[0] & 0xC0)
+            count = len(reads(v.log))
+            self.go_on(v)
+            self.assertEqual("stop", self.events(v)[-1])
+            self.assertLessEqual(len(reads(v.log)), count + 1)
+            self.assertIn("Meatloaf: off", v.log)
+            self.assert_load_works_after_reset(v)
+
+    def test_off_and_on(self):
+        with self.stopped() as v:
+            for value in (0, 1, 0, 1):
+                v.set_resource("Meatloaf", value)
+                self.assertEqual(value, v.get_resource("Meatloaf"))
+            self.go_on(v)
+            self.assertEqual(["stop", "start"], self.events(v)[-2:])
+            self.assertEqual(1, self.events(v).count("stop"))
+            self.assert_load_works_after_reset(v)
+
+    def watch_bus(self, v):
+        """The computer reads the lines all the time, which runs the drive."""
+        v.run_until_screen("READY.", READY)
+        v.set_mem(0xC000, WATCH)
+        v.type("SYS49152\n")
+        v.run(200_000)
+
+    def test_on_and_off(self):
+        """Meatloaf is off when the drive stops."""
+        with self.vice([], *self.DISK, self.media["d64"]) as v:
+            self.watch_bus(v)
+            v.set_resource("Meatloaf", 0)
+            v.stop_in_drive()
+            starts = v.log.count("fake: start\n")
+            for value, more in ((1, 1), (0, 1), (1, 2)):
+                v.set_resource("Meatloaf", value)
+                self.assertEqual(value, v.get_resource("Meatloaf"))
+                self.go_on(v)
+                self.assertEqual(starts + more, v.log.count("fake: start\n"))
+                v.stop_in_drive()
+            v.set_resource("Meatloaf", 0)
+            v.set_resource("Meatloaf", 1)
+            v.set_resource("Meatloaf", 0)
+            self.go_on(v)
+            self.assertEqual(starts + 2, v.log.count("fake: start\n"))
+            self.assertEqual(starts + 2, v.log.count("fake: stop\n"))
+
+    def test_failed_switch_on(self):
+        """It can only be said in the log."""
+        with self.stopped() as v:
+            v.set_resource("Meatloaf", 0)
+            v.set_resource("MeatloafLibrary", "/nowhere/libmeatloaf.so")
+            v.set_resource("Meatloaf", 1)
+            self.go_on(v)
+            self.assertEqual(0, v.get_resource("Meatloaf"))
+            self.assertIn("cannot load /nowhere/libmeatloaf.so", v.log)
+            self.assert_load_works_after_reset(v)
+
+    def test_clock_rate(self):
+        with self.stopped() as v:
+            v.set_resource("MachineVideoStandard", 2)
+            self.go_on(v)
+            self.assertEqual(["985248", "1022730"],
+                             re.findall(r"fake: clock_hz = (\d+)", v.log))
+            self.assertEqual(1, v.get_resource("Meatloaf"))
+            self.assertEqual(1, self.events(v).count("stop"))
+            self.assert_load_works_after_reset(v)
+
+    def test_clock_rate_and_off(self):
+        with self.stopped() as v:
+            v.set_resource("MachineVideoStandard", 2)
+            v.set_resource("Meatloaf", 0)
+            self.go_on(v)
+            self.assertEqual("stop", self.events(v)[-1])
+            self.assertEqual(1, v.log.count("fake: start\n"))
+            self.assert_load_works_after_reset(v)
+
+    def test_snapshot(self):
+        path = os.path.join(self.folder, "in-drive")
+        with self.vice(self.POLL, *self.DISK, self.media["d64"]) as v:
+            v.run(2_500_000)
+            v.save_snapshot(path)
+            v.run(IDLE + 1000 - v.cycles())
+            v.stop_in_drive()
+            count = restarts(v.log)
+            v.undump(path)
+            self.go_on(v)
+            self.assertNotIn("while it runs", v.log)
+            self.assertEqual(count + 1, restarts(v.log))
+            self.assert_load_works_after_reset(v)
+
+    def test_reset(self):
+        with self.stopped() as v:
+            count = restarts(v.log)
+            v._ask(RESET, b"\0")
+            self.go_on(v)
+            self.assertEqual(count + 1, restarts(v.log))
+            self.assert_load_works_after_reset(v)
+
+    def test_quit(self):
+        for change in (None, ("Meatloaf", 0), ("MachineVideoStandard", 2)):
+            with self.subTest(change=change), self.stopped() as v:
+                if change:
+                    v.set_resource(*change)
+                v.quit()
+
+    def test_quit_in_computers_run(self):
+        """Here Meatloaf can still be stopped."""
+        with self.vice([], *self.DISK, self.media["d64"]) as v:
+            self.watch_bus(v)
+            v.stop_in_drive()
+            v.quit()
+            self.assertEqual("stop", self.events(v)[-1])
+            self.assertNotIn("while it runs", v.log)
 
 
 if __name__ == "__main__":

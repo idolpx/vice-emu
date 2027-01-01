@@ -76,6 +76,8 @@ uint64_t ml_run_until(uint64_t clk);           /* returns the cycle it next need
 void     ml_lines_changed(uint64_t clk, uint8_t lines);  /* the computer changed ATN, or RESET changed */
 void     ml_set_devices_taken(uint64_t taken);
 void     ml_restart(uint64_t clk);             /* drop all pulls and start again, as after power-on */
+/* Not called if VICE ends in the middle of ml_run_until(): its monitor can stop
+   a drive that read_lines() or set_pulls() runs, and quit there. */
 void     ml_stop(void);
 
 #ifdef __cplusplus
