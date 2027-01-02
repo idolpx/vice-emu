@@ -234,6 +234,64 @@ class Scan(Scans):
                 self.assertLessEqual(set(parse_scan(text)), {8}, text)
                 self.assertNotIn(CONFLICT, text)
 
+    def test_scan_stops_when_the_c64_loads(self):
+        """The C64 begins while a printer is probed. The scan waits 10 seconds
+        for the end of the LOAD, and must then leave it alone."""
+        for wait in (0, 4_600, 9_200):
+            with self.subTest(wait=wait), \
+                    self.start_1541("-busdevice4", "-devicebackend4", "1") as v:
+                self.after_access(v)
+                self.command(v, "NEW")
+                v.set_mem(0x2000, bytes(len(CONTENTS)))
+                v.type('LOAD"FILE",8,1')
+                v.run(1_000_000)
+                with Console(v) as console:
+                    console.until()
+                    console.send("iec scan\r\n")
+                    v.run(wait)
+                    v.type("\n")
+                    text = console.until()
+                self.assertRegex(text, "was not run|stopped early")
+                v.run_until_screen("LOADING\nREADY.", 60_000_000)
+                self.assertEqual(CONTENTS, v.mem(0x2000, len(CONTENTS)))
+
+    def hang(self, v, number):
+        """Makes the 1541 stop for good when it gets "UI"."""
+        program = bytes((0x78,                  # SEI
+                         0xA9, 0x00,            # LDA #0    lets go of DATA
+                         0x8D, 0x00, 0x18,      # STA $1800
+                         0x4C, 0x06, 0x05))     # JMP *
+        self.command(v, "NEW")
+        v.type("10 FORI=1TO%d:READA:A$=A$+CHR$(A):NEXT:OPEN15,%d,15\n"
+               % (len(program), number))
+        v.type('20 PRINT#15,"M-W"CHR$(0)CHR$(5)CHR$(%d)A$\n' % len(program))
+        v.type('30 PRINT#15,"M-W"CHR$(101)CHR$(0)CHR$(2)CHR$(0)CHR$(5)\n')
+        v.type('40 CLOSE15:DATA%s\n' % ",".join(map(str, program)))
+        self.command(v, "RUN")
+        v.run(1_000_000)
+
+    def test_scan_names_a_drive_that_hangs(self):
+        """It still pulls DATA while ATN is low, so no other device gets a byte
+        after that. A 1541 on 8 then holds DATA and ends the scan."""
+        for other, first, found, says in (
+                ("1541", 8, [8], "stopped early"),
+                ("1541", 9, [], "was not run"),
+                ("0", 9, [], NOTHING)):
+            with self.subTest(other=other, first=first), self.start(
+                    "-drive8type", other,
+                    "-drive9type", "1541", "-9", self.media["d64"]) as v:
+                self.after_access(v)
+                self.hang(v, 9)
+                with Console(v) as console:
+                    console.until()
+                    console.send("iec scan %d 12\r\n" % first)
+                    text = console.until(timeout=120)
+                self.assertEqual(found, list(parse_scan(text)), text)
+                self.assertRegex(
+                    text, r" #9 : answered once, then not again\r\n"
+                    r" +\S.*Lines at the failure: ATN\[")
+                self.assertIn(says, text)
+
     def test_scan_finds_a_printer(self):
         """It has no status to show, and nothing is printed on it."""
         paper = os.path.join(self.folder, "paper")

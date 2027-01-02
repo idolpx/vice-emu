@@ -89,8 +89,9 @@ seconds for the end of a transfer between the C64 and another device. If the C64
 or a device still holds ATN, CLK or DATA low then, the scan is refused and says
 which. But when the C64 begins a `LOAD` while the scan is running, the scan can
 stop early, and the `LOAD` can end with `?DEVICE NOT PRESENT`. Do both again. A
-device that gives no status, such as a printer, is listed only if it answers
-twice, so that the C64's own signals are not taken for a device.
+device that gives no status, such as a printer, counts only if it answers twice.
+`answered once, then not again` is a drive that hangs, or the C64 itself, which
+began to use the bus.
 
 ## From a script
 
