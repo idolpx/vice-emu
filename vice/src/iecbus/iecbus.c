@@ -36,6 +36,7 @@
 #include "drivetypes.h"
 #include "iecbus.h"
 #include "iecdrive.h"
+#include "ml_vice_api.h"
 #include "printer.h"
 #include "via.h"
 #include "types.h"
@@ -63,6 +64,14 @@ iecbus_t iecbus;
 static unsigned int iecbus_device[IECBUS_NUM];
 
 static uint8_t iec_old_atn = 0x10;
+
+/* What iecbus_status_set() was told, as bits of iecbus_device_index. */
+static unsigned int truedrive[IECBUS_NUM], drivetype[IECBUS_NUM],
+                    iecdevice[IECBUS_NUM], virtualdevices[IECBUS_NUM];
+
+/* The last byte the computer wrote. iecbus.cpu_bus is not kept up to date
+   while no drive is enabled. */
+static uint8_t computer_data = 0xff;
 
 
 #include "debug.h"
@@ -204,203 +213,55 @@ void iecbus_init(void)
 
 void iecbus_cpu_undump(uint8_t data)
 {
+    computer_data = data;
     iec_update_cpu_bus(data);
     iec_old_atn = iecbus.cpu_bus & 0x10;
 }
 
-/* No drive is enabled.  */
-static uint8_t iecbus_cpu_read_conf0(CLOCK clock)
-{
-    DEBUG_IEC_CPU_READ((iecbus.iec_fast_1541 & 0x30u) << 2);
-
-    return (iecbus.iec_fast_1541 & 0x30u) << 2;
-}
-
-static void iecbus_cpu_write_conf0(uint8_t data, CLOCK clock)
-{
-    DEBUG_IEC_CPU_WRITE(data);
-
-    iecbus.iec_fast_1541 = data;
-}
-
-/* Only the first disk unit (drive 8) is enabled.  */
-static uint8_t iecbus_cpu_read_conf1(CLOCK clock)
-{
-    drive_catch_up_hook(clock);
-
-    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
-
-    return iecbus.cpu_port;
-}
-
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
-static void iecbus_cpu_write_conf1(uint8_t data, CLOCK clock)
-{
-    diskunit_context_t *unit = diskunit_context[0];
-
-    drive_catch_up_one_hook(unit, clock);
-
-    DEBUG_IEC_CPU_WRITE(data);
-
-    iec_update_cpu_bus(data);
-
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-        switch (unit->type) {
-            case DRIVE_TYPE_1581:
-                if (!iec_old_atn) {
-                    ciacore_set_flag(unit->cia1581);
-                }
-                break;
-            case DRIVE_TYPE_2000:
-            case DRIVE_TYPE_4000:
-                viacore_signal(unit->via4000, VIA_SIG_CA2,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-                break;
-            case DRIVE_TYPE_CMDHD:
-                viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                               iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                break;
-            default:
-                viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-        }
-    }
-
-    switch (unit->type) {
-        case DRIVE_TYPE_1581:
-        case DRIVE_TYPE_2000:
-        case DRIVE_TYPE_4000:
-        case DRIVE_TYPE_CMDHD:
-            iecbus.drv_bus[8] = (((iecbus.drv_data[8] << 3) & 0x40)
-                                 | ((iecbus.drv_data[8] << 6)
-                                    & ((iecbus.drv_data[8] | iecbus.cpu_bus) << 3)
-                                    & 0x80));
-            break;
-        default:
-            iecbus.drv_bus[8] = (((iecbus.drv_data[8] << 3) & 0x40)
-                                 | ((iecbus.drv_data[8] << 6)
-                                    & ((uint32_t)(~iecbus.drv_data[8] ^ iecbus.cpu_bus) << 3)
-                                    & 0x80));
-    }
-    iec_update_ports();
-}
-
-/* Only the second disk unit (drive 9) is enabled.  */
-static uint8_t iecbus_cpu_read_conf2(CLOCK clock)
-{
-    drive_catch_up_hook(clock);
-
-    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
-
-    return iecbus.cpu_port;
-}
-
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
-static void iecbus_cpu_write_conf2(uint8_t data, CLOCK clock)
-{
-    diskunit_context_t *unit = diskunit_context[1];
-
-    drive_catch_up_one_hook(unit, clock);
-
-    DEBUG_IEC_CPU_WRITE(data);
-
-    iec_update_cpu_bus(data);
-
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-        switch (unit->type) {
-            case DRIVE_TYPE_1581:
-                if (!iec_old_atn) {
-                    ciacore_set_flag(unit->cia1581);
-                }
-                break;
-            case DRIVE_TYPE_2000:
-            case DRIVE_TYPE_4000:
-                viacore_signal(unit->via4000, VIA_SIG_CA2,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-                break;
-            case DRIVE_TYPE_CMDHD:
-                viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                               iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                break;
-            default:
-                viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                               iec_old_atn ? 0 : VIA_SIG_RISE);
-        }
-    }
-
-    switch (unit->type) {
-        case DRIVE_TYPE_1581:
-        case DRIVE_TYPE_2000:
-        case DRIVE_TYPE_4000:
-        case DRIVE_TYPE_CMDHD:
-            iecbus.drv_bus[9] = (((iecbus.drv_data[9] << 3) & 0x40)
-                                 | ((iecbus.drv_data[9] << 6)
-                                    & ((iecbus.drv_data[9] | iecbus.cpu_bus) << 3)
-                                    & 0x80));
-            break;
-        default:
-            iecbus.drv_bus[9] = (((iecbus.drv_data[9] << 3) & 0x40)
-                                 | ((iecbus.drv_data[9] << 6)
-                                    & ((uint32_t)(~iecbus.drv_data[9] ^ iecbus.cpu_bus) << 3)
-                                    & 0x80));
-    }
-
-    iec_update_ports();
-}
-
-static uint8_t iecbus_cpu_read_conf3(CLOCK clock)
-{
-    drive_catch_up_hook(clock);
-    serial_iec_device_exec(clock);
-
-    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
-
-    return iecbus.cpu_port;
-}
-
-/* NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
-static void iecbus_cpu_write_conf3(uint8_t data, CLOCK clock)
+/* Tell the drives when ATN is no longer what they were last told.
+   NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
+static void iecbus_atn_changed(void)
 {
     unsigned int dnr;
 
-    drive_catch_up_hook(clock);
-    serial_iec_device_exec(clock);
+    if (iec_old_atn == (iecbus.cpu_bus & 0x10)) {
+        return;
+    }
+    iec_old_atn = iecbus.cpu_bus & 0x10;
 
-    DEBUG_IEC_CPU_WRITE(data);
+    for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
+        if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
+            diskunit_context_t *unit = diskunit_context[dnr];
 
-    iec_update_cpu_bus(data);
-
-    if (iec_old_atn != (iecbus.cpu_bus & 0x10)) {
-        iec_old_atn = iecbus.cpu_bus & 0x10;
-
-        for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
-            if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
-                diskunit_context_t *unit = diskunit_context[dnr];
-
-                switch (diskunit_context[dnr]->type) {
-                    case DRIVE_TYPE_1581:
-                        if (!iec_old_atn) {
-                            ciacore_set_flag(unit->cia1581);
-                        }
-                        break;
-                    case DRIVE_TYPE_2000:
-                    case DRIVE_TYPE_4000:
-                        viacore_signal(unit->via4000, VIA_SIG_CA2,
-                                       iec_old_atn ? 0 : VIA_SIG_RISE);
-                        break;
-                    case DRIVE_TYPE_CMDHD:
-                        viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
-                                       iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
-                        break;
-                    default:
-                        viacore_signal(unit->via1d1541, VIA_SIG_CA1,
-                                       iec_old_atn ? 0 : VIA_SIG_RISE);
-                }
+            switch (unit->type) {
+                case DRIVE_TYPE_1581:
+                    if (!iec_old_atn) {
+                        ciacore_set_flag(unit->cia1581);
+                    }
+                    break;
+                case DRIVE_TYPE_2000:
+                case DRIVE_TYPE_4000:
+                    viacore_signal(unit->via4000, VIA_SIG_CA2,
+                                   iec_old_atn ? 0 : VIA_SIG_RISE);
+                    break;
+                case DRIVE_TYPE_CMDHD:
+                    viacore_signal(unit->cmdhd->via10, VIA_SIG_CA1,
+                                   iec_old_atn ? VIA_SIG_RISE : VIA_SIG_FALL);
+                    break;
+                default:
+                    viacore_signal(unit->via1d1541, VIA_SIG_CA1,
+                                   iec_old_atn ? 0 : VIA_SIG_RISE);
             }
         }
     }
+}
+
+/* What each drive puts on the bus: its output port, and its hardware's own
+   answer to ATN on DATA.
+   NOTE: when adding drives, do the equivalent change in src/vic20/vic20iec.c */
+static void iecbus_recompute_drives(void)
+{
+    unsigned int dnr;
 
     for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
         if (iecbus_device[8 + dnr] == IECBUS_DEVICE_TRUEDRIVE) {
@@ -425,13 +286,205 @@ static void iecbus_cpu_write_conf3(uint8_t data, CLOCK clock)
             }
         }
     }
+}
+
+/* No drive is enabled.  */
+static uint8_t iecbus_cpu_read_conf0(CLOCK clock)
+{
+    DEBUG_IEC_CPU_READ((iecbus.iec_fast_1541 & 0x30u) << 2);
+
+    return (iecbus.iec_fast_1541 & 0x30u) << 2;
+}
+
+static void iecbus_cpu_write_conf0(uint8_t data, CLOCK clock)
+{
+    DEBUG_IEC_CPU_WRITE(data);
+
+    iecbus.iec_fast_1541 = data;
+    computer_data = data;
+}
+
+/* Only the first disk unit (drive 8) is enabled.  */
+static uint8_t iecbus_cpu_read_conf1(CLOCK clock)
+{
+    drive_catch_up_hook(clock);
+
+    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
+
+    return iecbus.cpu_port;
+}
+
+static void iecbus_cpu_write_conf1(uint8_t data, CLOCK clock)
+{
+    diskunit_context_t *unit = diskunit_context[0];
+
+    drive_catch_up_one_hook(unit, clock);
+
+    DEBUG_IEC_CPU_WRITE(data);
+
+    computer_data = data;
+    iec_update_cpu_bus(data);
+
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
+    iec_update_ports();
+}
+
+/* Only the second disk unit (drive 9) is enabled.  */
+static uint8_t iecbus_cpu_read_conf2(CLOCK clock)
+{
+    drive_catch_up_hook(clock);
+
+    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
+
+    return iecbus.cpu_port;
+}
+
+static void iecbus_cpu_write_conf2(uint8_t data, CLOCK clock)
+{
+    diskunit_context_t *unit = diskunit_context[1];
+
+    drive_catch_up_one_hook(unit, clock);
+
+    DEBUG_IEC_CPU_WRITE(data);
+
+    computer_data = data;
+    iec_update_cpu_bus(data);
+
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
+    iec_update_ports();
+}
+
+static uint8_t iecbus_cpu_read_conf3(CLOCK clock)
+{
+    drive_catch_up_hook(clock);
+    serial_iec_device_exec(clock);
+
+    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
+
+    return iecbus.cpu_port;
+}
+
+static void iecbus_cpu_write_conf3(uint8_t data, CLOCK clock)
+{
+    drive_catch_up_hook(clock);
+    serial_iec_device_exec(clock);
+
+    DEBUG_IEC_CPU_WRITE(data);
+
+    computer_data = data;
+    iec_update_cpu_bus(data);
+
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
 
     iec_update_ports();
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Meatloaf on the bus: as conf3, and its pulls of ATN, CLK and DATA are added
+   to those of the computer in iecbus.cpu_bus. Every drive computes its lines
+   from that field, so they need not know of Meatloaf.
+
+   iecbus.cpu_bus and cpu_port have a bit SET while a line is HIGH. ML_LINE_*
+   has a bit set while a line is LOW, or pulled low. Only the two functions
+   below translate. SRQ and RESET do not exist in iecbus. */
+
+#define BUS_DATA 0x80
+#define BUS_CLK  0x40
+#define BUS_ATN  0x10
+
+static int meatloaf_on = 0;
+static uint8_t meatloaf_pulls = 0;
+
+void (*iecbus_computer_wrote)(CLOCK clock, int atn) = NULL;
+
+/* iecbus.cpu_bus from what the computer wrote and what Meatloaf pulls, and
+   all that follows from it */
+static void meatloaf_update(void)
+{
+    iec_update_cpu_bus(computer_data);
+    if (meatloaf_pulls & ML_LINE_ATN) {
+        iecbus.cpu_bus &= (uint8_t)~BUS_ATN;
+    }
+    if (meatloaf_pulls & ML_LINE_CLK) {
+        iecbus.cpu_bus &= (uint8_t)~BUS_CLK;
+    }
+    if (meatloaf_pulls & ML_LINE_DATA) {
+        iecbus.cpu_bus &= (uint8_t)~BUS_DATA;
+    }
+    iecbus_atn_changed();
+    iecbus_recompute_drives();
+    iec_update_ports();
+}
+
+uint8_t iecbus_lines(void)
+{
+    uint8_t lines = meatloaf_pulls & (ML_LINE_SRQ | ML_LINE_RESET);
+
+    if (!(iecbus.cpu_bus & BUS_ATN)) {
+        lines |= ML_LINE_ATN;
+    }
+    if (!(iecbus.cpu_port & BUS_CLK)) {
+        lines |= ML_LINE_CLK;
+    }
+    if (!(iecbus.cpu_port & BUS_DATA)) {
+        lines |= ML_LINE_DATA;
+    }
+    return lines;
+}
+
+void iecbus_meatloaf_pulls(uint8_t pulls)
+{
+    if (pulls != meatloaf_pulls) {
+        meatloaf_pulls = pulls;
+        meatloaf_update();
+    }
+}
+
+static uint8_t iecbus_cpu_read_meatloaf(CLOCK clock)
+{
+    drive_catch_up_hook(clock);
+    serial_iec_device_exec(clock);
+
+    DEBUG_IEC_CPU_READ(iecbus.cpu_port);
+
+    /* Only the two inputs. cpu_port has ATN, too, in the bit of the computer's
+       own CLK output, and only a drive on the bus masks it. */
+    return iecbus.cpu_port & (BUS_DATA | BUS_CLK);
+}
+
+static void iecbus_cpu_write_meatloaf(uint8_t data, CLOCK clock)
+{
+    int atn;
+
+    drive_catch_up_hook(clock);
+    serial_iec_device_exec(clock);
+
+    DEBUG_IEC_CPU_WRITE(data);
+
+    iec_update_cpu_bus(computer_data);
+    atn = iecbus.cpu_bus & BUS_ATN;
+    iec_update_cpu_bus(data);
+    atn ^= iecbus.cpu_bus & BUS_ATN;
+
+    computer_data = data;
+    meatloaf_update();
+
+    iecbus_computer_wrote(clock, atn);
 }
 
 static void calculate_callback_index(void)
 {
     unsigned int callback_index;
+
+    if (meatloaf_on) {
+        iecbus_callback_read = iecbus_cpu_read_meatloaf;
+        iecbus_callback_write = iecbus_cpu_write_meatloaf;
+        return;
+    }
 
     callback_index = (iecbus_device[8] << 0)
                      | (iecbus_device[9] << 2)
@@ -460,6 +513,16 @@ static void calculate_callback_index(void)
             iecbus_callback_write = iecbus_cpu_write_conf3;
             break;
     }
+}
+
+void iecbus_meatloaf_enable(int on)
+{
+    meatloaf_on = on;
+    meatloaf_pulls = 0;
+    meatloaf_update();
+    /* what the computer reads while no drive is enabled */
+    iecbus.iec_fast_1541 = computer_data;
+    calculate_callback_index();
 }
 
 /*
@@ -511,8 +574,6 @@ static const unsigned int iecbus_device_index[16] = {
 
 void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable)
 {
-    static unsigned int truedrive[IECBUS_NUM], drivetype[IECBUS_NUM], iecdevice[IECBUS_NUM],
-                        virtualdevices[IECBUS_NUM];
     unsigned int dev;
 
     DBG(("iecbus_status_set unit: %u type: %u enabled: %u", unit, type, enable));
@@ -536,6 +597,15 @@ void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable
         unsigned int index;
 
         index = truedrive[dev] | drivetype[dev] | iecdevice[dev] | virtualdevices[dev];
+        if (meatloaf_on
+            && (iecbus_device_index[index] == IECBUS_DEVICE_NONE
+                || iecbus_device_index[index] != iecbus_device[dev])) {
+            /* Meatloaf looks at the lines at any time, not only after a write
+               of the computer. What is gone does not pull any more, also when
+               another kind of device has its number now. */
+            iecbus.drv_bus[dev] = 0xff;
+            iecbus.drv_data[dev] = 0xff;
+        }
         iecbus_device[dev] = iecbus_device_index[index];
 #if 0
         DBG(("iecbus_status_set dev: %u uses (idx:%d): %s", dev, index,
@@ -545,8 +615,26 @@ void iecbus_status_set(unsigned int type, unsigned int unit, unsigned int enable
     }
 
     calculate_callback_index();
+    if (meatloaf_on) {
+        meatloaf_update();
+    }
 }
 
+
+uint64_t iecbus_numbers_in_use(void)
+{
+    uint64_t numbers = 0;
+    unsigned int dev;
+
+    for (dev = 4; dev < IECBUS_NUM; dev++) {
+        /* True Drive alone is a setting without a device. */
+        if (drivetype[dev] || iecdevice[dev] || virtualdevices[dev]
+            || (dev < 8 && serial_device_get(dev)->inuse)) {
+            numbers |= (uint64_t)1 << dev;
+        }
+    }
+    return numbers;
+}
 
 uint8_t iecbus_device_read(void)
 {

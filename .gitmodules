@@ -1,0 +1,4 @@
+[submodule "meatloaf"]
+	path = vice/src/meatloaf/firmware
+	url = https://github.com/idolpx/meatloaf.git
+	shallow = true

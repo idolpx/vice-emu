@@ -8293,7 +8293,7 @@ Specify name of printer driver for the userport printer
 @end table
 
 
-@node No kernal traps,  , Printer settings, Peripheral settings
+@node No kernal traps, Meatloaf settings, Printer settings, Peripheral settings
 @subsection Disabling kernal traps
 
 If you have compatibility problems, you can completely disable Kernal
@@ -8378,6 +8378,167 @@ Enable/disable kernal traps for virtual devices
  @code{TrapDevice11=1}, @code{TrapDevice11=0}).
 
 @end table
+
+@node Meatloaf settings,  , No kernal traps, Peripheral settings
+@subsection Settings for Meatloaf
+
+Meatloaf is a device for the serial bus with drives, a printer and network
+access of its own. VICE can run it as a library (x64 and x64sc only). If the
+library is missing or cannot be used, Meatloaf stays off and the log says why.
+The setting is then off too, so saving the settings keeps Meatloaf off.
+
+Apart from @code{Meatloaf} itself, a setting changed while Meatloaf is on takes
+effect when Meatloaf is switched on again.
+
+Meatloaf has a console on a TCP port, for any telnet or terminal program. It is
+off at first. @code{-meatloaftcp 2323} opens it on port 2323, and
+@code{telnet 127.0.0.1 2323} then connects to it. VICE's log says which port is
+open. One program can be connected at a time; the next one waits. If its
+computer is gone from the network, the connection is given up after half a
+minute. These are the commands:
+
+@table @code
+@item help
+Lists the commands.
+@item iec scan [from [to]]
+Looks for devices on the serial bus and finds VICE's own drives and IEC devices.
+It waits for the end of a transfer, for up to 10 seconds. After power-on the
+computer holds the CLK line low until it uses the bus for the first time, for
+instance with @code{LOAD"$",8}; a scan before that only answers that the bus is
+not idle.
+@item iec state [reset]
+Shows the state of the bus and its counters, or sets the counters to 0.
+@item iec send <text or 0xXX bytes>
+Sends bytes to the computer on the SRQ line.
+@item baud
+Answers that this console has no baud rate.
+@item exit
+Closes the connection.
+@end table
+
+The console runs on VICE's clock. While VICE is paused or stopped in its
+monitor, a command waits until it goes on. A command typed while Meatloaf and
+the computer transfer a file is answered after the transfer.
+
+Only this computer can reach the console, unless @code{MeatloafRemoteAccess} is
+on. There is no password: with remote access, everyone in your network can use
+it. Your computer's firewall may ask or block.
+
+@c @menu
+@c * Meatloaf resources::
+@c * Meatloaf options::
+@c @end menu
+
+@node Meatloaf resources, Meatloaf options, Meatloaf settings, Meatloaf settings
+@subsubsection Meatloaf resources
+
+@table @code
+
+@vindex Meatloaf
+@item Meatloaf
+Boolean, switches Meatloaf on or off.
+
+@vindex MeatloafLibrary
+@item MeatloafLibrary
+String specifying the file of the Meatloaf library. If it is empty,
+@file{libmeatloaf.so} (@file{libmeatloaf.dll} on Windows,
+@file{libmeatloaf.dylib} on macOS) is looked for next to the program, then in
+VICE's system file directory.
+
+@vindex MeatloafFlashDir
+@item MeatloafFlashDir
+String specifying the folder for Meatloaf's internal flash. If it is empty,
+this is @file{meatloaf/flash} in VICE's folder for the user's data
+(@file{~/.local/share/vice}; on Windows its configuration folder).
+
+@vindex MeatloafSDDir
+@item MeatloafSDDir
+String specifying the folder for Meatloaf's SD card. If it is empty, this is
+@file{meatloaf/sd} in the same place.
+
+@vindex MeatloafTCPPort
+@item MeatloafTCPPort
+Integer specifying the TCP port of Meatloaf's console
+(-1: off, 0: any free port, 1-65535)
+
+@vindex MeatloafRemoteAccess
+@item MeatloafRemoteAccess
+Boolean, whether other computers can reach Meatloaf's console. It has no
+password.
+
+@vindex MeatloafConsoleLog
+@item MeatloafConsoleLog
+String specifying a file for Meatloaf's boot messages and debug log, which a
+Meatloaf board prints on its serial port. Empty for none. The file is written
+anew when Meatloaf is switched on.
+
+@vindex MeatloafLineLog
+@item MeatloafLineLog
+String specifying a file for every change of the serial bus lines. Empty for
+none.
+
+@vindex MeatloafDevices
+@item MeatloafDevices
+String specifying the device numbers that Meatloaf uses, from 4 to 30, as
+numbers and ranges such as @code{4,8-11,30}
+
+@end table
+
+@node Meatloaf options,  , Meatloaf resources, Meatloaf settings
+@subsubsection Meatloaf command-line options
+
+@table @code
+
+@findex -meatloaf, +meatloaf
+@item -meatloaf
+@itemx +meatloaf
+Switch Meatloaf on or off
+(@code{Meatloaf=1}, @code{Meatloaf=0}).
+
+@findex -meatloaflib
+@item -meatloaflib <Name>
+Specify the Meatloaf library
+(@code{MeatloafLibrary}).
+
+@findex -meatloafflash
+@item -meatloafflash <Path>
+Specify the folder for Meatloaf's internal flash
+(@code{MeatloafFlashDir}).
+
+@findex -meatloafsd
+@item -meatloafsd <Path>
+Specify the folder for Meatloaf's SD card
+(@code{MeatloafSDDir}).
+
+@findex -meatloaftcp
+@item -meatloaftcp <Port>
+Set the TCP port of Meatloaf's console (-1: off, 0: any free port)
+(@code{MeatloafTCPPort}).
+
+@findex -meatloafremote, +meatloafremote
+@item -meatloafremote
+@itemx +meatloafremote
+Let other computers reach Meatloaf's console, or only this one. It has no
+password
+(@code{MeatloafRemoteAccess=1}, @code{MeatloafRemoteAccess=0}).
+
+@findex -meatloafconsolelog
+@item -meatloafconsolelog <Name>
+Write Meatloaf's boot messages and debug log to this file
+(@code{MeatloafConsoleLog}).
+
+@findex -meatloaflinelog
+@item -meatloaflinelog <Name>
+Write every change of the serial bus lines to this file
+(@code{MeatloafLineLog}).
+
+@findex -meatloafdevices
+@item -meatloafdevices <Numbers>
+Set the device numbers Meatloaf uses, such as @code{4,8-11,30}
+(@code{MeatloafDevices}).
+
+@end table
+
 
 @c ----------------------------------------------------------------
 

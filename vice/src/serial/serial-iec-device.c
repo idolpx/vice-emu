@@ -210,6 +210,19 @@ void serial_iec_device_exec(CLOCK clk_value)
     }
 }
 
+
+int serial_iec_device_any(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < IECBUS_NUM; i++) {
+        if (serial_iec_device_state[i].enabled) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------------------- */
 
 static uint8_t serial_iec_device_st;

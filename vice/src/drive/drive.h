@@ -413,6 +413,15 @@ void drive_cpu_resync_main_clk(void);
 void drive_shutdown(void);
 void drive_cpu_execute_one(struct diskunit_context_s *drv, CLOCK clk_value);
 void drive_cpu_execute_all(CLOCK clk_value);
+/* NULL, or what must run to clk before the drives do. Every function here that
+   runs the drives for the machine calls it first, but never while a drive is
+   already running. */
+extern void (*drive_before_catch_up)(CLOCK clk);
+/* Nonzero while a drive runs: then the monitor or a dialog is open in the
+   middle of it, if anything else of VICE gets to ask. */
+int drive_cpu_running(void);
+/* Run the drives to clk without that call, for the one who was called. */
+void drive_run_to(CLOCK clk);
 void drive_cpu_set_overflow(struct diskunit_context_s *drv);
 void drive_vsync_hook(void);
 void drive_cycle_hook(void);

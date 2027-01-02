@@ -106,6 +106,9 @@ void serial_device_type_set(unsigned int type, unsigned int unit);
 void serial_iec_device_set_machine_parameter(long cycles_per_sec);
 void serial_iec_device_exec(CLOCK clk_value);
 
+/* Nonzero if there is any device for serial_iec_device_exec() to run. */
+int serial_iec_device_any(void);
+
 void serial_iec_bus_init(void);
 
 void fsdrive_snapshot_prepare(void);

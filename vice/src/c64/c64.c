@@ -76,6 +76,7 @@
 #include "fmopl.h"
 #include "fsdevice.h"
 #include "gfxoutput.h"
+#include "iecbus/meatloaf-bridge.h"
 #include "imagecontents.h"
 #include "inception.h"
 #include "init.h"
@@ -907,6 +908,10 @@ int machine_resources_init(void)
         init_resource_fail("drive");
         return -1;
     }
+    if (meatloaf_resources_init() < 0) {
+        init_resource_fail("meatloaf");
+        return -1;
+    }
     return 0;
 }
 
@@ -1065,6 +1070,10 @@ int machine_cmdline_options_init(void)
     }
     if (cartridge_cmdline_options_init() < 0) {
         init_cmdline_options_fail("cartridge");
+        return -1;
+    }
+    if (meatloaf_cmdline_options_init() < 0) {
+        init_cmdline_options_fail("meatloaf");
         return -1;
     }
     return 0;
@@ -1250,6 +1259,8 @@ int machine_specific_init(void)
 
     machine_drive_stub();
 
+    meatloaf_init(machine_context.cia1);
+
     DBG(("machine_specific_init (done)"));
 
     return 0;
@@ -1262,6 +1273,12 @@ void machine_specific_reset(void)
 {
     int iecreset = 1;
     resources_get_int("IECReset", &iecreset);
+
+    /* before anything uses the serial bus */
+    meatloaf_clock_jump(maincpu_clk);
+    if (meatloaf_reset()) {
+        iecreset = 1;
+    }
 
     /* Resync the drives' last_clk value if we only reset the computer */
     if (!(reset_poweron || iecreset)) {
@@ -1314,6 +1331,8 @@ void machine_specific_powerup(void)
 
 void machine_specific_shutdown(void)
 {
+    meatloaf_shutdown();
+
     tape_image_detach_internal(TAPEPORT_PORT_1 + 1);
 
     /* and cartridge */
@@ -1449,6 +1468,8 @@ void machine_change_timing(int timeval, int powerfreq, int border_mode)
     fmopl_set_machine_parameter(machine_timing.cycles_per_sec);
 
     rsuser_change_timing(machine_timing.cycles_per_sec);
+
+    meatloaf_clock_rate_changed();
 
     machine_trigger_reset(MACHINE_RESET_MODE_POWER_CYCLE);
 }
