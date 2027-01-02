@@ -41,6 +41,13 @@
 #include <cxxabi.h>
 #define ML_SWAPS_EXCEPTIONS
 #endif
+#ifdef _LIBCPPABI_VERSION
+// The runtime of clang (macOS) has it too, but its header does not say so.
+namespace __cxxabiv1 {
+struct __cxa_eh_globals;
+extern "C" __cxa_eh_globals *__cxa_get_globals();
+}
+#endif
 
 #include "core.h"
 
