@@ -16,6 +16,9 @@ from vice import Console  # noqa: E402
 
 NOTHING = "No physical IEC devices discovered."
 CONFLICT = "conflicting"
+# Cycles from "iec scan" to the C64's LOAD at which a scan that probes each
+# number only once finds a device that is not there, or nothing at all.
+BEGINS = (175_000, 247_500, 310_000, 1_000, 22_000, 49_000)
 
 Found = collections.namedtuple("Found", "kind status type")
 
@@ -110,6 +113,45 @@ class Scan(Scans):
                           "the bus is not idle (CLK is held low)", text)
             self.assertNotIn(NOTHING, text)
 
+    def test_scan_while_data_is_low(self):
+        """Held by the C64. Then no device can be told from another."""
+        with self.start_1541() as v:
+            self.after_access(v)
+            self.command(v, "POKE56576,PEEK(56576)OR32")
+            text = v.console("iec scan")
+            self.assertIn("The scan was not run: the bus is not idle "
+                          "(DATA is held low). Lines: ATN[1] CLK[1] DATA[0]",
+                          text)
+            self.assertNotIn(NOTHING, text)
+            self.command(v, "POKE56576,PEEK(56576)AND223")
+            self.assertEqual([8], list(parse_scan(v.console("iec scan"))))
+
+    def test_scan_frees_data(self):
+        """A drive that holds DATA until it sees ATN: the scan gives it one
+        pulse, and then finds it."""
+        program = bytes((0x78,                  # SEI
+                         0xA9, 0x02,            # LDA #2    DATA
+                         0x8D, 0x00, 0x18,      # STA $1800
+                         0x2C, 0x00, 0x18,      # BIT $1800 until ATN
+                         0x10, 0xFB,            # BPL *-3
+                         0xA9, 0x00,            # LDA #0
+                         0x8D, 0x00, 0x18,      # STA $1800
+                         0x58, 0x60))           # CLI, RTS
+        with self.start_1541() as v:
+            self.after_access(v)
+            self.command(v, "NEW")
+            v.type("10 FORI=1TO%d:READA:A$=A$+CHR$(A):NEXT:OPEN15,8,15\n"
+                   % len(program))
+            v.type("20 PRINT#15,\"M-W\"CHR$(0)CHR$(5)CHR$(%d)A$\n"
+                   % len(program))
+            v.type("30 PRINT#15,\"M-E\"CHR$(0)CHR$(5)\n")
+            v.type("40 DATA%s\n" % ",".join(map(str, program)))
+            self.command(v, "RUN")
+            v.run(100_000)
+            self.assertEqual(0, v.mem(0xDD00, 1, "io")[0] & 0x80, "DATA")
+            text = v.console("iec scan 8 8")
+            self.assertEqual("1541", parse_scan(text)[8].type, text)
+
     def test_scan_nothing(self):
         with self.start(*NO_DRIVE) as v:
             self.after_access(v)
@@ -172,6 +214,42 @@ class Scan(Scans):
                 self.assertEqual([[8]] * (len(answers) - first),
                                  answers[first:])
                 self.assertEqual(number == 8, first > 0, answers)
+
+    def test_c64_begins_during_the_scan(self):
+        """The C64 pulls the lines as a device would, or spoils the answer of
+        the drive. So the scan must not believe all it sees."""
+        for wait in BEGINS:
+            with self.subTest(wait=wait), \
+                    self.start_1541(devices="9,11,17,22") as v:
+                self.after_access(v)
+                v.run(1_000_000)
+                with Console(v) as console:
+                    console.until()
+                    console.send("iec scan\r\n")
+                    v.run(wait)
+                    v.type('LOAD"$",8\n')
+                    text = console.until()
+                # Nothing is right only if the scan says that it was not run.
+                self.assertNotIn(NOTHING, text)
+                self.assertLessEqual(set(parse_scan(text)), {8}, text)
+                self.assertNotIn(CONFLICT, text)
+
+    def test_scan_finds_a_printer(self):
+        """It has no status to show, and nothing is printed on it."""
+        paper = os.path.join(self.folder, "paper")
+        with self.start_1541("-busdevice4", "-devicebackend4", "1",
+                             "-pr4drv", "ascii", "-pr4output", "text",
+                             "-pr4txtdev", "0", "-prtxtdev1", paper) as v:
+            self.after_access(v)
+            text = v.console("iec scan")
+            found = parse_scan(text)
+            self.assertEqual([4, 8], list(found), text)
+            self.assertEqual(Found("printer", "", None), found[4], text)
+            v.run(1_000_000)
+            self.assertNotIn("Auto-opening printer", v.log)
+            self.assertFalse(os.path.exists(paper))
+            self.command(v, 'OPEN4,4:PRINT#4,"PAPER":CLOSE4')
+            self.assertIn("Auto-opening printer", v.log)
 
 
 class Numbers(Scans):

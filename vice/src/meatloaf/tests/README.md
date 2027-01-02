@@ -63,6 +63,10 @@ sets VICE's own clock to 6. `test_each_drive_type_answers_atn` skips the 2000,
 4000 and CMD HD: VICE comes without their ROMs. Put them in `vice/data/DRIVES`
 to test them too.
 
+`test_lost_link` in `test_console.py` needs `iptables` and a user who may make a
+network namespace (`unshare --user --net`). Without them it is skipped, but on
+GitHub it fails.
+
 With `-meatloaftcp 0` Meatloaf has a console on a free port, and
 `v.console("iec state")` returns its answer. The machine runs meanwhile, or
 there would be none. `Console` in `vice.py` is a connection for more than one

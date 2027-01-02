@@ -61,6 +61,13 @@ def accepted_socket(pid, port, client):
 
 
 class Consoles(Library):
+    def skip_here(self, why):
+        """This computer cannot run the test. GitHub's must be able to, or
+        nobody would notice that the test no longer runs."""
+        if "GITHUB_ACTIONS" in os.environ:
+            self.fail("must not be skipped on GitHub: " + why)
+        self.skipTest(why)
+
     def start(self, *args, port=0, **more):
         return self.vice(*NO_DRIVE, "-meatloaftcp", port, *args, **more)
 
@@ -161,7 +168,7 @@ class Connections(Consoles):
     def test_only_this_computer(self):
         address = own_address()
         if not address:
-            self.skipTest("this computer is in no network")
+            self.skip_here("this computer is in no network")
         with self.start() as v:
             with self.assertRaises(ConnectionRefusedError):
                 Console(v, address)
@@ -169,7 +176,7 @@ class Connections(Consoles):
     def test_remote_access(self):
         address = own_address()
         if not address:
-            self.skipTest("this computer is in no network")
+            self.skip_here("this computer is in no network")
         with self.start("-meatloafremote") as v:
             self.assertIn("Meatloaf: TCP console on 0.0.0.0:%d, open to other "
                           "computers\n" % v.console_port(), v.log)
@@ -319,7 +326,7 @@ class Connections(Consoles):
             s = accepted_socket(v._process.pid, v.console_port(),
                                 c.socket.getsockname())
             if not s:
-                self.skipTest("no way to look into the emulator's sockets")
+                self.skip_here("no way to look into the emulator's sockets")
             with s:
                 def option(level, name):
                     return s.getsockopt(level, name)
@@ -443,7 +450,7 @@ class LostLink(Consoles):
         if not shutil.which("iptables") or not shutil.which("unshare") \
                 or subprocess.run(own + ["iptables", "-L"],
                                   capture_output=True).returncode:
-            self.skipTest("no network of its own, or no iptables")
+            self.skip_here("no network of its own, or no iptables")
         done = subprocess.run(
             own + [sys.executable, os.path.abspath(__file__),
                    "LostLink.test_lost_link"],

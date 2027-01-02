@@ -4,20 +4,36 @@ on:
     paths:
       - '.github/workflows/meatloaf-tests.yml'
       - '.gitmodules'
+      - 'vice/configure.ac'
+      - 'vice/src/*.am'
+      - 'vice/src/*.c'
+      - 'vice/src/*.h'
+      - 'vice/src/arch/headless/**'
+      - 'vice/src/arch/shared/**'
       - 'vice/src/c64/**'
+      - 'vice/src/core/**'
       - 'vice/src/drive/**'
       - 'vice/src/iecbus/**'
       - 'vice/src/meatloaf/**'
+      - 'vice/src/monitor/**'
       - 'vice/src/serial/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/meatloaf-tests.yml'
       - '.gitmodules'
+      - 'vice/configure.ac'
+      - 'vice/src/*.am'
+      - 'vice/src/*.c'
+      - 'vice/src/*.h'
+      - 'vice/src/arch/headless/**'
+      - 'vice/src/arch/shared/**'
       - 'vice/src/c64/**'
+      - 'vice/src/core/**'
       - 'vice/src/drive/**'
       - 'vice/src/iecbus/**'
       - 'vice/src/meatloaf/**'
+      - 'vice/src/monitor/**'
       - 'vice/src/serial/**'
   workflow_dispatch:
 permissions:
@@ -49,13 +65,16 @@ jobs:
                                   dos2unix \
                                   flex \
                                   git \
+                                  iptables \
                                   pkg-config \
                                   rsync \
                                   texinfo \
                                   xa65
 
+      # The tests run only x64sc and x64. The others share the serial code and
+      # must still build.
       - name: Build VICE
-        run: vice/src/meatloaf/tests/build-vice.sh /tmp/build-vice
+        run: vice/src/meatloaf/tests/build-vice.sh /tmp/build-vice x128 xvic xplus4 vsid
 
       - name: Build Library
         run: |
@@ -64,6 +83,15 @@ jobs:
 
       - name: Test Library
         run: ctest --test-dir /tmp/build-ml --output-on-failure --no-tests=error
+
+      # test_console.py drops packets in a network of its own, and Ubuntu lets
+      # only root make one. Where the setting is missing, everyone may.
+      - name: Allow User Namespaces
+        run: |
+          name=kernel.apparmor_restrict_unprivileged_userns
+          if [ -e "/proc/sys/$(echo $name | tr . /)" ]; then
+            sudo sysctl -w $name=0
+          fi
 
       - name: Test in VICE
         run: python3 -m unittest discover -v -s vice/src/meatloaf/tests

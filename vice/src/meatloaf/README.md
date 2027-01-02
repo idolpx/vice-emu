@@ -82,10 +82,15 @@ on the C64, then scan. The devices found earlier are kept when a scan is refused
 
 **The console waits while VICE is paused** or stopped in its monitor, because it
 runs on VICE's clock. A command typed while the C64 loads from Meatloaf is
-answered after the load. `iec scan` waits up to 10 seconds for the end of a
-transfer between the C64 and another device. But if nothing moves on the bus for
-2 seconds, it takes the transfer for dead and scans. So do not scan while a
-drive without a disk is still looking for one.
+answered after the load.
+
+**Do not use the bus from the C64 while a scan runs.** `iec scan` waits up to 10
+seconds for the end of a transfer between the C64 and another device. If the C64
+or a device still holds ATN, CLK or DATA low then, the scan is refused and says
+which. But when the C64 begins a `LOAD` while the scan is running, the scan can
+stop early, and the `LOAD` can end with `?DEVICE NOT PRESENT`. Do both again. A
+device that gives no status, such as a printer, is listed only if it answers
+twice, so that the C64's own signals are not taken for a device.
 
 ## From a script
 
@@ -159,6 +164,8 @@ normal speed" is the share of one processor core.
 - An idle Meatloaf costs 1 to 2 % of a core.
 - A `LOAD` from Meatloaf runs at full speed, but takes about half a core more on
   this computer. Meatloaf looks at the bus lines up to once per cycle then.
+- Only the standard `LOAD` of the C64's own Kernal was measured. JiffyDOS was
+  not.
 
 ## What is left out
 

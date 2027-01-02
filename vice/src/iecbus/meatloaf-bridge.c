@@ -32,6 +32,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(WINDOWS_COMPILE)
+#include <windows.h>
+#endif
 
 #include "alarm.h"
 #include "archdep.h"
@@ -489,6 +492,8 @@ static void restart_library(void)
     library_runs--;
     library_at = run_end;
     drop_pulls();
+    /* It pulls no ATN now. */
+    meatloaf_talks = 0;
     reset_is_meatloafs = 0;
     log_lines(run_end);
 }
@@ -725,8 +730,19 @@ static int switch_on(void)
     }
     handle = vice_dynlib_open(path);
     if (handle == NULL) {
+#if defined(WINDOWS_COMPILE)
+        DWORD error = GetLastError();
+#endif
+
         log_error(LOG_DEFAULT, "Meatloaf: cannot load %s (%s)",
                   path, vice_dynlib_error());
+#if defined(WINDOWS_COMPILE)
+        /* There vice_dynlib_error() knows nothing. */
+        log_error(LOG_DEFAULT, "Meatloaf: Windows error %lu%s", error,
+                  error == 126 ? ": the file or a DLL it needs is missing"
+                  : error == 193 ? ": it is not for this kind of processor"
+                  : "");
+#endif
         lib_free(path);
         return -1;
     }
